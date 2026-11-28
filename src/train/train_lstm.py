@@ -28,7 +28,12 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Huấn luyện mô hình ngôn ngữ LSTM trên dữ liệu token tiếng Việt."
     )
-    parser.add_argument("--data_dir", type=Path, default=None, help="Thư mục chứa các tệp dữ liệu.")
+    parser.add_argument(
+        "--data_dir",
+        type=Path,
+        default=Path("/kaggle/input/mini-gpt-vi-data"),
+        help="Thư mục chứa các tệp dữ liệu, tokenizer.json và meta.json.",
+    )
     parser.add_argument("--vocab_size", type=int, default=16384, help="Kích thước từ điển.")
     parser.add_argument("--embed_dim", type=int, default=512, help="Kích thước embedding.")
     parser.add_argument("--hidden_dim", type=int, default=512, help="Kích thước trạng thái ẩn.")
@@ -107,7 +112,7 @@ def load_data(args: argparse.Namespace) -> Tuple[Any, Any, Any, bool]:
         path = args.data_dir / f"{name}.bin"
         if not path.is_file():
             raise FileNotFoundError(f"Không tìm thấy tệp dữ liệu: {path}")
-        arrays.append(np.memmap(path, dtype=np.uint16, mode="r"))
+        arrays.append(np.memmap(path, dtype="<u2", mode="r"))
     return (*arrays, (args.data_dir / "tokenizer.json").is_file())
 
 
@@ -169,8 +174,37 @@ def evaluate_model(
     return float(np.mean(losses))
 
 
-def count_test_chars(test_tokens: Any, tokenizer_path: Optional[Path]) -> Tuple[int, str]:
-    """Đếm ký tự test bằng tokenizer theo chunk hoặc ước lượng khi thiếu tokenizer."""
+def read_meta_test_chars(data_dir: Optional[Path]) -> Optional[int]:
+    """Đọc số ký tự chuẩn của tập test từ meta.json nếu có."""
+    if data_dir is None:
+        return None
+    meta_path = data_dir / "meta.json"
+    if not meta_path.is_file():
+        return None
+    with meta_path.open("r", encoding="utf-8") as meta_file:
+        meta = json.load(meta_file)
+    try:
+        total_chars = int(meta["splits"]["test"]["num_nfc_chars"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return total_chars if total_chars > 0 else None
+
+
+def count_test_chars(
+    test_tokens: Any,
+    data_dir: Optional[Path],
+    tokenizer_path: Optional[Path],
+    dry_run: bool,
+) -> Tuple[int, str]:
+    """Đếm ký tự test theo meta.json, tokenizer hoặc giá trị ước lượng."""
+    if dry_run:
+        return len(test_tokens) * 4, "Số ký tự test được ước lượng vì đang chạy dry-run."
+
+    meta_chars = read_meta_test_chars(data_dir)
+    if meta_chars is not None and meta_chars == len(test_tokens):
+        print("Đã dùng số ký tự chuẩn của tập test từ meta.json.")
+        return meta_chars, "Đã dùng số ký tự chuẩn từ meta.json."
+
     if tokenizer_path is not None and tokenizer_path.is_file():
         try:
             from tokenizers import Tokenizer
@@ -182,8 +216,11 @@ def count_test_chars(test_tokens: Any, tokenizer_path: Optional[Path]) -> Tuple[
             for start in range(0, len(test_tokens), 4096):
                 chunk = [int(token) for token in test_tokens[start : start + 4096]]
                 total_chars += len(tokenizer.decode(chunk, skip_special_tokens=True))
-            return total_chars, "Đếm chính xác bằng tokenizer.json."
-    return len(test_tokens) * 4, "Ước lượng số ký tự bằng bốn lần số token."
+            print("Đã giải mã test bằng tokenizer.json với skip_special_tokens=True.")
+            return total_chars, "Đã giải mã bằng tokenizer.json với skip_special_tokens=True."
+
+    print("Số ký tự test được ước lượng vì thiếu meta.json và tokenizer.json.")
+    return len(test_tokens) * 4, "Số ký tự test được ước lượng bằng bốn lần số token."
 
 
 def evaluate_test_loss(
@@ -328,7 +365,9 @@ def train(args: argparse.Namespace) -> Dict[str, Any]:
     tokenizer_path = None
     if tokenizer_exists and args.data_dir is not None:
         tokenizer_path = args.data_dir / "tokenizer.json"
-    total_chars, char_note = count_test_chars(test_data, tokenizer_path)
+    total_chars, char_note = count_test_chars(
+        test_data, args.data_dir, tokenizer_path, args.dry_run
+    )
     test_nll = test_loss * test_token_count
     test_ppl = compute_ppl(test_loss)
     test_bpc = compute_bpc(test_nll, total_chars)

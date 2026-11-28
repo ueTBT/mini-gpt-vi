@@ -30,8 +30,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument(
         "--data_dir",
         type=Path,
-        default=None,
-        help="Thư mục chứa train.bin, val.bin, test.bin và tokenizer.json.",
+        default=Path("/kaggle/input/mini-gpt-vi-data"),
+        help="Thư mục chứa train.bin, val.bin, test.bin, tokenizer.json và meta.json.",
     )
     parser.add_argument(
         "--n",
@@ -86,7 +86,7 @@ def load_memmap(path: Path) -> np.memmap:
     """Mở tệp nhị phân token dạng uint16 bằng ánh xạ bộ nhớ."""
     if not path.is_file():
         raise FileNotFoundError(f"Không tìm thấy tệp dữ liệu: {path}")
-    return np.memmap(path, dtype=np.uint16, mode="r")
+    return np.memmap(path, dtype="<u2", mode="r")
 
 
 def create_dry_run_data() -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -110,6 +110,21 @@ def load_data(args: argparse.Namespace) -> Tuple[Any, Any, Any, bool]:
     val = load_memmap(args.data_dir / "val.bin")
     test = load_memmap(args.data_dir / "test.bin")
     return train, val, test, (args.data_dir / "tokenizer.json").is_file()
+
+
+def read_meta_test_chars(data_dir: Path) -> Optional[int]:
+    """Đọc số ký tự chuẩn của tập test từ meta.json nếu trường tồn tại."""
+    meta_path = data_dir / "meta.json"
+    if not meta_path.is_file():
+        return None
+    with meta_path.open("r", encoding="utf-8") as meta_file:
+        meta = json.load(meta_file)
+    try:
+        value = meta["splits"]["test"]["num_nfc_chars"]
+        total_chars = int(value)
+    except (KeyError, TypeError, ValueError):
+        return None
+    return total_chars if total_chars > 0 else None
 
 
 def count_chars_with_tokenizer(
@@ -166,18 +181,34 @@ def evaluate(args: argparse.Namespace) -> Dict[str, Any]:
     test_metrics = model.evaluate(test_tokens)
     eval_time = time.perf_counter() - eval_start
 
-    if tokenizer_exists and not args.dry_run:
-        assert args.data_dir is not None
+    if args.dry_run:
+        total_chars = estimate_chars(test_tokens)
+        char_note = "Số ký tự test được ước lượng vì đang chạy dry-run."
+        print(char_note)
+    elif args.data_dir is not None:
+        total_chars = read_meta_test_chars(args.data_dir) or 0
+        if total_chars > 0:
+            char_note = "Đã dùng số ký tự chuẩn của tập test từ meta.json."
+            print(char_note)
+        elif tokenizer_exists:
+            total_chars = count_chars_with_tokenizer(
+                test_tokens, args.data_dir / "tokenizer.json"
+            )
+            char_note = "Đã giải mã test bằng tokenizer.json với skip_special_tokens=True."
+            print(char_note)
+        else:
+            total_chars = estimate_chars(test_tokens)
+            char_note = "Số ký tự test được ước lượng vì thiếu meta.json và tokenizer.json."
+            print(char_note)
+    elif tokenizer_exists and args.data_dir is not None:
         total_chars = count_chars_with_tokenizer(
             test_tokens, args.data_dir / "tokenizer.json"
         )
-        char_note = "Đếm chính xác bằng tokenizer.json."
+        char_note = "Đã giải mã phần test bằng tokenizer.json với skip_special_tokens=True."
+        print(char_note)
     else:
         total_chars = estimate_chars(test_tokens)
-        if args.dry_run:
-            char_note = "Số ký tự test được ước lượng vì đang chạy dry-run."
-        else:
-            char_note = "Số ký tự test được ước lượng vì không có tokenizer.json."
+        char_note = "Số ký tự test được ước lượng vì thiếu tokenizer.json."
         print(char_note)
 
     test_bpc = compute_bpc(test_metrics["total_nll_nats"], total_chars)
