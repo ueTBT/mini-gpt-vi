@@ -24,10 +24,13 @@ if str(REPO_ROOT) not in sys.path:
 from src.models.gpt import GPT, GPTConfig
 from src.train.train_lm import (
     TRAIN_METRICS_HEADER,
+    close_token_array,
     compute_data_fingerprint,
     configure_optimizer,
     get_lr,
+    load_token_array,
     open_token_memmap,
+    sample_train_batch,
     strip_state_dict_prefixes,
     train,
     unwrap_model,
@@ -317,3 +320,46 @@ def test_sft_contract_load_ckpt_best(tmp_path: Path) -> None:
     _, sft_loss = model(idx, targets=targets)
     assert sft_loss is not None and torch.isfinite(sft_loss)
     sft_loss.backward()
+
+
+def test_load_token_array_ram_and_memmap_equivalence(tmp_path: Path) -> None:
+    """Kiểm chứng nạp sẵn RAM vs memmap và tính tương đương của ``sample_train_batch``."""
+    data_dir, _ = _create_tiny_dataset_and_config(tmp_path, vocab_size=64, block_size=16)
+    train_bin = data_dir / "train.bin"
+
+    ram_arr, ram_mode = load_token_array(
+        train_bin, min_tokens=17, vocab_size=64, preload_max_mb=1536
+    )
+    assert ram_mode == "ram"
+    assert isinstance(ram_arr, np.ndarray)
+    assert not isinstance(ram_arr, np.memmap)
+    assert len(ram_arr) == 600
+
+    mm_arr, mm_mode = load_token_array(
+        train_bin, min_tokens=17, vocab_size=64, preload_max_mb=0
+    )
+    try:
+        assert mm_mode == "memmap"
+        assert isinstance(mm_arr, np.memmap)
+
+        dev = torch.device("cpu")
+        x_path, y_path = sample_train_batch(
+            train_bin, batch_size=4, block_size=16, device=dev, batch_seed=77
+        )
+        x_ram, y_ram = sample_train_batch(
+            ram_arr, batch_size=4, block_size=16, device=dev, batch_seed=77
+        )
+        x_mm, y_mm = sample_train_batch(
+            mm_arr, batch_size=4, block_size=16, device=dev, batch_seed=77
+        )
+
+        assert torch.equal(x_path, x_ram) and torch.equal(y_path, y_ram)
+        assert torch.equal(x_path, x_mm) and torch.equal(y_path, y_mm)
+    finally:
+        close_token_array(mm_arr)
+
+    bad_bin = tmp_path / "bad_ram.bin"
+    np.array([0, 5, 99], dtype=np.uint16).tofile(bad_bin)
+    with pytest.raises(ValueError, match="vocab_size"):
+        load_token_array(bad_bin, min_tokens=2, vocab_size=64, preload_max_mb=1536)
+

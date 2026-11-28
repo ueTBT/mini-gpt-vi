@@ -45,11 +45,7 @@ except ModuleNotFoundError:
     from src.eval.metrics import compute_bpc, compute_ppl
     from src.models.gpt import GPT, GPTConfig
 
-try:
-    from torch.utils.tensorboard import SummaryWriter
-except ImportError:
-    SummaryWriter = None  # type: ignore[assignment]
-
+DEFAULT_PRELOAD_RAM_MAX_MB = 1536
 
 TRAIN_METRICS_HEADER = [
     "run_id",
@@ -105,13 +101,16 @@ def setup_distributed() -> DistributedContext:
 
     if world_size > 1:
         backend = "nccl" if has_cuda else "gloo"
-        if not dist.is_initialized():
-            dist.init_process_group(backend=backend)
         if has_cuda:
             torch.cuda.set_device(local_rank)
             device = torch.device("cuda", local_rank)
         else:
             device = torch.device("cpu")
+        if not dist.is_initialized():
+            init_kwargs: dict[str, Any] = {"backend": backend}
+            if has_cuda and "device_id" in inspect.signature(dist.init_process_group).parameters:
+                init_kwargs["device_id"] = device
+            dist.init_process_group(**init_kwargs)
         return DistributedContext(
             rank=rank,
             local_rank=local_rank,
@@ -256,8 +255,16 @@ def compute_data_fingerprint(data_dir: Path) -> dict[str, Any]:
     return fingerprint
 
 
-def open_token_memmap(path: Path, min_tokens: int, vocab_size: int) -> np.memmap:
-    """Mở tệp nhị phân ``np.uint16`` (``<u2``) và kiểm tra tính hợp lệ token ID."""
+def close_token_array(arr: np.ndarray | None) -> None:
+    """Đóng handle mmap nếu mảng là ``np.memmap`` để tránh giữ file lock trên Windows."""
+    if isinstance(arr, np.memmap):
+        mmap_obj = getattr(arr, "_mmap", None)
+        if mmap_obj is not None:
+            mmap_obj.close()
+
+
+def _validate_bin_file_header(path: Path, min_tokens: int) -> int:
+    """Kiểm tra tệp ``.bin`` tồn tại, chia hết cho 2 bytes (``uint16``) và đủ độ dài."""
     if not path.is_file():
         raise FileNotFoundError(f"Không tìm thấy tệp token nhị phân: {path}")
     size_bytes = path.stat().st_size
@@ -265,18 +272,24 @@ def open_token_memmap(path: Path, min_tokens: int, vocab_size: int) -> np.memmap
         raise ValueError(
             f"Tệp {path} có kích thước {size_bytes} bytes không chia hết cho 2 (np.uint16)."
         )
-
-    arr = np.memmap(path, dtype="<u2", mode="r")
-    if len(arr) < min_tokens:
+    n_tokens = size_bytes // 2
+    if n_tokens < min_tokens:
         raise ValueError(
-            f"Tệp {path} chỉ có {len(arr):,} tokens, nhỏ hơn ngưỡng tối thiểu {min_tokens:,}."
+            f"Tệp {path} chỉ có {n_tokens:,} tokens, nhỏ hơn ngưỡng tối thiểu {min_tokens:,}."
         )
+    return size_bytes
 
+
+def open_token_memmap(path: Path, min_tokens: int, vocab_size: int) -> np.memmap:
+    """Mở tệp nhị phân ``np.uint16`` (``<u2``) và kiểm tra tính hợp lệ token ID."""
+    _validate_bin_file_header(path, min_tokens=min_tokens)
+    arr = np.memmap(path, dtype="<u2", mode="r")
     sample_span = min(4096, len(arr))
     head_max = int(arr[:sample_span].max())
     tail_max = int(arr[-sample_span:].max())
     max_token = max(head_max, tail_max)
     if max_token >= vocab_size:
+        close_token_array(arr)
         raise ValueError(
             f"Tệp {path} chứa token ID {max_token} >= vocab_size={vocab_size}. "
             "Kiểm tra lại sự đồng bộ giữa tokenizer.json và config YAML."
@@ -284,41 +297,73 @@ def open_token_memmap(path: Path, min_tokens: int, vocab_size: int) -> np.memmap
     return arr
 
 
+def load_token_array(
+    path: Path,
+    min_tokens: int,
+    vocab_size: int,
+    preload_max_mb: int = DEFAULT_PRELOAD_RAM_MAX_MB,
+) -> tuple[np.ndarray, str]:
+    """Nạp tệp token ``.bin`` vào RAM nếu nhỏ hơn ``preload_max_mb`` MB, ngược lại dùng ``memmap``."""
+    size_bytes = _validate_bin_file_header(path, min_tokens=min_tokens)
+    if preload_max_mb > 0 and size_bytes <= preload_max_mb * 1024 * 1024:
+        arr = np.fromfile(path, dtype="<u2")
+        max_token = int(arr.max())
+        if max_token >= vocab_size:
+            raise ValueError(
+                f"Tệp {path} chứa token ID {max_token} >= vocab_size={vocab_size}. "
+                "Kiểm tra lại sự đồng bộ giữa tokenizer.json và config YAML."
+            )
+        return arr, "ram"
+    return open_token_memmap(path, min_tokens=min_tokens, vocab_size=vocab_size), "memmap"
+
+
+def _tokens_pair_to_device(
+    batch: np.ndarray,
+    device: torch.device,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Chuyển lát cắt ``(B, T+1)`` sang cặp ``(x, y)`` trên ``device`` (hỗ trợ pinned memory CUDA)."""
+    x_cpu = torch.from_numpy(np.ascontiguousarray(batch[:, :-1])).to(dtype=torch.long)
+    y_cpu = torch.from_numpy(np.ascontiguousarray(batch[:, 1:])).to(dtype=torch.long)
+    if device.type == "cuda":
+        return (
+            x_cpu.pin_memory().to(device=device, non_blocking=True),
+            y_cpu.pin_memory().to(device=device, non_blocking=True),
+        )
+    return x_cpu.to(device=device), y_cpu.to(device=device)
+
+
 def sample_train_batch(
-    bin_path: Path,
+    bin_source: Path | np.ndarray,
     batch_size: int,
     block_size: int,
     device: torch.device,
     batch_seed: int,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Lấy ngẫu nhiên 1 micro-batch từ ``train.bin`` theo ``batch_seed`` phân shard từng rank.
-
-    Mở lại ``np.memmap`` trong từng lần lấy mẫu để tránh giữ quá nhiều file handle
-    và đảm bảo khi chạy DDP hoặc ``--resume``, thứ tự lát cắt dữ liệu được tái lập chính xác.
-    """
-    data = np.memmap(bin_path, dtype="<u2", mode="r")
+    """Lấy ngẫu nhiên 1 micro-batch từ mảng đã nạp RAM hoặc ``np.memmap`` theo ``batch_seed`` từng rank."""
+    is_path = isinstance(bin_source, Path)
+    data = np.memmap(bin_source, dtype="<u2", mode="r") if is_path else bin_source
     try:
         n_tokens = len(data)
         if n_tokens <= block_size:
             raise ValueError(
-                f"Dữ liệu {bin_path} có {n_tokens} tokens, cần > block_size={block_size}."
+                f"Dữ liệu {bin_source if is_path else 'train'} có {n_tokens} tokens, cần > block_size={block_size}."
             )
         rng = np.random.default_rng(batch_seed)
         starts = rng.integers(0, n_tokens - block_size, size=batch_size, dtype=np.int64)
         offsets = np.arange(block_size + 1, dtype=np.int64)
         batch = np.asarray(data[starts[:, None] + offsets[None, :]], dtype=np.int64)
     finally:
-        del data
+        if is_path:
+            close_token_array(data)
+            del data
 
-    x = torch.from_numpy(np.ascontiguousarray(batch[:, :-1])).to(device=device, dtype=torch.long)
-    y = torch.from_numpy(np.ascontiguousarray(batch[:, 1:])).to(device=device, dtype=torch.long)
-    return x, y
+    return _tokens_pair_to_device(batch, device=device)
 
 
 @torch.no_grad()
 def evaluate_split(
     model: torch.nn.Module,
-    bin_path: Path,
+    bin_source: Path | np.ndarray,
     batch_size: int,
     block_size: int,
     max_batches: int,
@@ -330,7 +375,7 @@ def evaluate_split(
 
     Args:
         model: Mô hình GPT (đã bọc DDP hoặc thuần).
-        bin_path: Đường dẫn ``val.bin`` hoặc ``test.bin``.
+        bin_source: Đường dẫn ``val.bin`` / ``test.bin`` hoặc mảng đã nạp sẵn.
         batch_size: Kích thước batch khi đánh giá.
         block_size: Độ dài ngữ cảnh ``T``.
         max_batches: Số batch tối đa (``<= 0`` nghĩa là quét toàn bộ split).
@@ -345,14 +390,16 @@ def evaluate_split(
     model.eval()
     amp_enabled = use_amp and device.type == "cuda"
 
-    data = np.memmap(bin_path, dtype="<u2", mode="r")
+    is_path = isinstance(bin_source, Path)
+    data = np.memmap(bin_source, dtype="<u2", mode="r") if is_path else bin_source
     total_nll_nats = 0.0
     total_tokens = 0
     try:
         n_tokens = len(data)
         if n_tokens <= block_size:
             raise ValueError(
-                f"Tệp đánh giá {bin_path} chỉ có {n_tokens} tokens, cần > block_size={block_size}."
+                f"Tệp đánh giá {bin_source if is_path else 'eval'} chỉ có {n_tokens} tokens, "
+                f"cần > block_size={block_size}."
             )
 
         starts = np.arange(0, n_tokens - block_size, block_size, dtype=np.int64)
@@ -367,8 +414,7 @@ def evaluate_split(
             chunk = np.asarray(
                 data[batch_starts[:, None] + offsets[None, :]], dtype=np.int64
             )
-            x = torch.from_numpy(np.ascontiguousarray(chunk[:, :-1])).to(device=device, dtype=torch.long)
-            y = torch.from_numpy(np.ascontiguousarray(chunk[:, 1:])).to(device=device, dtype=torch.long)
+            x, y = _tokens_pair_to_device(chunk, device=device)
 
             with torch.amp.autocast("cuda", dtype=torch.float16, enabled=amp_enabled):
                 _, loss = model(x, targets=y)  # type: ignore[misc]
@@ -377,7 +423,9 @@ def evaluate_split(
             total_nll_nats += float(loss.item()) * n_items
             total_tokens += n_items
     finally:
-        del data
+        if is_path:
+            close_token_array(data)
+            del data
         if was_training:
             model.train()
 
@@ -393,7 +441,9 @@ def evaluate_split(
         total_tokens = round(stats[1].item())
 
     if total_tokens <= 0:
-        raise ValueError(f"Không có token hợp lệ nào được đánh giá từ {bin_path}.")
+        raise ValueError(
+            f"Không có token hợp lệ nào được đánh giá từ {bin_source if is_path else 'eval'}."
+        )
     avg_nll_nats = total_nll_nats / total_tokens
     return avg_nll_nats, total_nll_nats, total_tokens
 
@@ -672,12 +722,20 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--wandb_project", type=str, default="mini-gpt-vi", help="Tên project W&B.")
     parser.add_argument("--no_tensorboard", action="store_true", help="Tắt ghi event TensorBoard.")
     parser.add_argument("--no_eval_test", action="store_true", help="Bỏ qua bước đánh giá tập test cuối run.")
+    parser.add_argument(
+        "--preload_ram_max_mb",
+        type=int,
+        default=DEFAULT_PRELOAD_RAM_MAX_MB,
+        help="Nạp sẵn các tệp .bin <= ngưỡng MB vào RAM thay vì memmap rời rạc (0 để luôn memmap).",
+    )
 
     args = parser.parse_args(argv)
 
     for name in ("batch_size", "grad_accum_steps", "max_steps", "eval_interval", "log_interval", "save_interval"):
         if getattr(args, name) <= 0:
             parser.error(f"--{name} phải lớn hơn 0.")
+    if args.preload_ram_max_mb < 0:
+        parser.error("--preload_ram_max_mb phải >= 0.")
     if args.lr <= 0.0 or args.weight_decay < 0.0 or args.grad_clip <= 0.0:
         parser.error("lr và grad_clip phải > 0; weight_decay phải >= 0.")
     if args.min_lr < 0.0:
@@ -700,6 +758,9 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
     start_wall = time.monotonic()
     tb_writer: Any = None
     wandb_run: Any = None
+    train_data: np.ndarray | None = None
+    val_data: np.ndarray | None = None
+    test_data: np.ndarray | None = None
 
     try:
         set_seed(args.seed + ctx.rank)
@@ -711,13 +772,26 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
         val_bin = data_paths["val.bin"]
         test_bin = data_paths.get("test.bin")
 
-        # Xác thực tính hợp lệ memmap sớm trước khi cấp phát GPU VRAM
-        _tr = open_token_memmap(train_bin, min_tokens=config.block_size + 1, vocab_size=config.vocab_size)
-        _va = open_token_memmap(val_bin, min_tokens=config.block_size + 1, vocab_size=config.vocab_size)
-        del _tr, _va
+        # Nạp sẵn vào RAM (hoặc memmap nếu vượt ngưỡng) sớm trước khi cấp phát GPU VRAM
+        train_data, train_data_mode = load_token_array(
+            train_bin,
+            min_tokens=config.block_size + 1,
+            vocab_size=config.vocab_size,
+            preload_max_mb=args.preload_ram_max_mb,
+        )
+        val_data, _ = load_token_array(
+            val_bin,
+            min_tokens=config.block_size + 1,
+            vocab_size=config.vocab_size,
+            preload_max_mb=args.preload_ram_max_mb,
+        )
         if test_bin is not None:
-            _te = open_token_memmap(test_bin, min_tokens=config.block_size + 1, vocab_size=config.vocab_size)
-            del _te
+            test_data, _ = load_token_array(
+                test_bin,
+                min_tokens=config.block_size + 1,
+                vocab_size=config.vocab_size,
+                preload_max_mb=args.preload_ram_max_mb,
+            )
 
         model: torch.nn.Module = GPT(config).to(ctx.device)
         raw_model = unwrap_model(model)
@@ -780,8 +854,15 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
         if ctx.is_master:
             args.out_dir.mkdir(parents=True, exist_ok=True)
             args.log_dir.mkdir(parents=True, exist_ok=True)
-            if not args.no_tensorboard and SummaryWriter is not None:
-                tb_writer = SummaryWriter(log_dir=str(args.log_dir / "tensorboard"))
+            if not args.no_tensorboard:
+                os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "3")
+                os.environ.setdefault("ABSL_MIN_LOG_LEVEL", "2")
+                try:
+                    from torch.utils.tensorboard import SummaryWriter
+
+                    tb_writer = SummaryWriter(log_dir=str(args.log_dir / "tensorboard"))
+                except ImportError:
+                    tb_writer = None
             if args.wandb:
                 try:
                     import wandb
@@ -800,6 +881,7 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                             "grad_accum_steps": args.grad_accum_steps,
                             "tokens_per_step": tokens_per_step,
                             "world_size": ctx.world_size,
+                            "data_mode": train_data_mode,
                             "git_commit": git_commit,
                         },
                         resume="allow",
@@ -817,6 +899,7 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                 "world_size": ctx.world_size,
                 "tokens_per_step": tokens_per_step,
                 "amp_fp16": amp_enabled,
+                "data_mode": train_data_mode,
                 "data_fingerprint": data_fingerprint,
                 "start_step": start_step,
                 "max_steps": args.max_steps,
@@ -826,7 +909,8 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
             )
             print(
                 f"[Start] run={args.run_name} | params={n_params:,} | {hardware_label} | "
-                f"amp={amp_enabled} | tokens/step={tokens_per_step:,} | commit={git_commit}"
+                f"amp={amp_enabled} | data={train_data_mode} | tokens/step={tokens_per_step:,} | "
+                f"commit={git_commit}"
             )
 
         loss_ema: float | None = None
@@ -851,7 +935,7 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                     + ctx.rank
                 )
                 x, y = sample_train_batch(
-                    train_bin,
+                    train_data,
                     batch_size=args.batch_size,
                     block_size=config.block_size,
                     device=ctx.device,
@@ -942,7 +1026,7 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
             if should_eval or milestone_hit:
                 val_loss, _, _ = evaluate_split(
                     model,
-                    val_bin,
+                    val_data,
                     batch_size=args.batch_size,
                     block_size=config.block_size,
                     max_batches=args.eval_iters,
@@ -1101,7 +1185,12 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                 break
 
         test_summary: dict[str, Any] = {}
-        if test_bin is not None and not args.no_eval_test and stopped_early_reason is None:
+        if (
+            test_bin is not None
+            and test_data is not None
+            and not args.no_eval_test
+            and stopped_early_reason is None
+        ):
             if ctx.is_distributed:
                 dist.barrier()
             best_ckpt_path = args.out_dir / "ckpt_best.pt"
@@ -1110,7 +1199,7 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                 raw_model.load_state_dict(strip_state_dict_prefixes(best_ckpt["model_state_dict"]))
             test_avg_nll, test_total_nats, test_tokens = evaluate_split(
                 model,
-                test_bin,
+                test_data,
                 batch_size=args.batch_size,
                 block_size=config.block_size,
                 max_batches=0,
@@ -1166,6 +1255,9 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
             "tokens_seen": tokens_seen,
         }
     finally:
+        close_token_array(train_data)
+        close_token_array(val_data)
+        close_token_array(test_data)
         if tb_writer is not None:
             tb_writer.flush()
             tb_writer.close()
