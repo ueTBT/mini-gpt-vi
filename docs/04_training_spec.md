@@ -45,13 +45,16 @@ Luồng xử lý của một thực thể `GPT(config)` gồm các khối tự c
 | `n_embd` | `int` | `384` | $> 0$ và bắt buộc `n_embd % n_head == 0`. |
 | `dropout` | `float` | `0.1` | Nằm trong đoạn `[0.0, 1.0]`. |
 | `bias` | `bool` | `False` | Tắt bias cho `Linear` và `LayerNorm` theo chuẩn hiện đại gọn nhẹ. |
+| `norm_style` | `str` | `"pre"` | `"pre"` (mặc định) hoặc `"post"` — cờ tùy chọn phục vụ Micro-Ablation kiến trúc trên `GPT-3M`. |
+| `tie_weights` | `bool` | `True` | Chia sẻ trọng số `wte` và `lm_head` (có thể tắt ở Micro-Ablation). |
+| `scale_residual_init` | `bool` | `True` | Thu nhỏ std khởi tạo lớp chiếu residual theo $0.02/\sqrt{2L}$ (có thể tắt ở Micro-Ablation). |
 
 - `GPTConfig.from_yaml(path: str | Path) -> GPTConfig`: Đọc file YAML phẳng hoặc lồng dưới khóa `model:`, tự động lọc bỏ các khóa metadata (`model_name`, `scaling_point`, `is_main_model`, `description`) trước khi khởi tạo.
 - `cfg.to_dict() -> dict[str, Any]`: Xuất dictionary thuần để nhúng vào checkpoint và log thí nghiệm.
 
 #### Các phương thức chính của `GPT(nn.Module)`
-1. **`forward(idx, targets=None, return_attn_weights=False)`**
-   - **Đầu vào:** `idx` kiểu `torch.LongTensor` shape `(B, T)` với $1 \le T \le \text{block\_size}$; `targets` tùy chọn cùng shape `(B, T)`.
+1. **`forward(idx, targets=None, return_attn_weights=False, past_key_values=None, use_cache=False)`**
+   - **Đầu vào:** `idx` kiểu `torch.LongTensor` shape `(B, T)` với $T \ge 1$ và $\text{past\_len} + T \le \text{block\_size}$; `targets` tùy chọn cùng shape `(B, T)`; `past_key_values` tùy chọn gồm `n_layer` bộ đệm `(k, v)`.
    - **Tính Loss & Hợp đồng SFT với Thành viên A:** Khi `targets is not None`, hàm tính:
      ```python
      loss = F.cross_entropy(
@@ -61,21 +64,24 @@ Luồng xử lý của một thực thể `GPT(config)` gồm các khối tự c
      )
      ```
      Nhờ `ignore_index=-100`, module [`src/train/sft.py`](../src/train/sft.py) của Thành viên A có thể gán nhãn `-100` cho toàn bộ chuỗi prompt `<|user|>...<|assistant|>` và chỉ tính gradient trên phần câu trả lời mà không cần sửa `src/models/gpt.py`.
-   - **Đầu ra:** Trả về `(logits, loss)` (với `logits` shape `(B, T, vocab_size)`, `loss` là scalar tensor hoặc `None` nếu `targets is None`). Nếu `return_attn_weights=True`, trả về `(logits, loss, attn_weights_list)` với `attn_weights_list` gồm `n_layer` tensor shape `(B, n_head, T, T)`.
+   - **Đầu ra:** Mặc định trả về `(logits, loss)` (với `logits` shape `(B, T, vocab_size)`, `loss` là scalar tensor hoặc `None` nếu `targets is None`). Khi bật `return_attn_weights=True` và/hoặc `use_cache=True`, trả về thêm `attn_weights_list` (`n_layer` tensor `(B, n_head, T, T_kv)`) và/hoặc `present_key_values`.
 
 2. **`count_parameters(non_embedding: bool = False) -> int`**
    - Duyệt toàn bộ `self.parameters()` và khử trùng lặp qua `param.data_ptr()` để đảm bảo nhóm trọng số chia sẻ (`wte.weight` và `lm_head.weight`) **chỉ được đếm đúng 1 lần**.
    - Nếu `non_embedding=True`, trừ đi `self.wpe.weight.numel()` theo quy ước của nanoGPT (giữ lại `wte` vì ma trận này đồng thời là lớp chiếu `lm_head`).
 
-3. **`generate(idx, max_new_tokens, temperature=1.0, top_k=None, top_p=None, eos_token_id=None)`**
+3. **`generate(idx, max_new_tokens, temperature=1.0, top_k=None, top_p=None, eos_token_id=None, use_cache=True)`**
    - Được gắn `@torch.no_grad()`, tự động lưu trạng thái `self.training`, chuyển sang `eval()` trong lúc sinh và khôi phục lại trạng thái ban đầu trong khối `finally`.
-   - Cắt ngữ cảnh đầu vào về tối đa `block_size` token gần nhất ở mỗi bước tự hồi quy.
+   - **Quy tắc tương đương KV-Cache + Learned Positional Embedding:** Khi tổng độ dài hiện tại `<= block_size`, phương thức dùng `past_key_values` (prefill một lần rồi truyền từng token cuối `(B, 1)`) để giảm chi phí xuống $\mathcal{O}(T)$ mỗi bước; ngay khi vượt quá `block_size`, bộ đệm được đặt lại để chuyển sang cửa sổ trượt `out[:, -block_size:]` nhằm giữ kết quả **khớp toán học 100%** với chế độ `use_cache=False`.
    - Hỗ trợ đầy đủ các chiến lược suy luận cho Lưới Sampling Tuần 5 và Demo Gradio Tuần 6:
      - **Greedy decoding** khi `temperature <= 0.0` (chọn `argmax`, không chia cho $0$).
      - **Temperature scaling** chia logits cho `temperature`.
      - **Top-$k$ sampling** giữ `min(top_k, V)` token có logit cao nhất.
      - **Nucleus Top-$p$ sampling** (Holtzman et al., 2020) cho $p \in (0.0, 1.0]$ (bỏ qua lọc khi `top_p == 1.0` và luôn giữ tối thiểu token có xác suất cao nhất).
      - **Dừng sớm (`eos_token_id`):** Theo dõi từng mẫu trong batch và thoát vòng lặp khi mọi chuỗi đều sinh ra token kết thúc.
+
+4. **`predict_next_token_probs(idx, temperature=1.0, top_k=None, top_p=None, top_n=10)`**
+   - Được gắn `@torch.no_grad()`, giữ nguyên `self.training`, cắt ngữ cảnh về tối đa `block_size` token cuối và trả về `(top_probs, top_indices)` sắp xếp giảm dần theo xác suất sau khi áp dụng cùng bộ lọc sampling như `generate()`, phục vụ Tab trực quan hóa phân phối xác suất token tiếp theo trong Demo Gradio.
 
 ---
 
@@ -115,13 +121,13 @@ model.eval()
 
 ### 1.4. Hợp đồng Đánh giá & Prompt Cố định với Thành viên C
 
-1. **Tính công bằng dữ liệu & tokenizer:** Cả `n-gram` LM, `LSTM` LM (Thành viên C) và `Mini-GPT` (Thành viên B) bắt buộc đọc chung duy nhất bộ dữ liệu `mini-gpt-vi-data` (`train.bin`, `val.bin`, `test.bin`, `tokenizer.json` vocab $16{,}384$) do Thành viên A đóng băng trên Kaggle Dataset.
-2. **Đơn vị hàm mất mát & Metric chuẩn (`src/eval/metrics.py`):**
+1. **Tính công bằng dữ liệu & tokenizer:** Cả `KneserNeyNGramLM` ([`src/models/ngram_lm.py`](../src/models/ngram_lm.py), [`src/eval/eval_ngram.py`](../src/eval/eval_ngram.py)), `LSTMLM` ([`src/models/lstm_lm.py`](../src/models/lstm_lm.py), [`src/train/train_lstm.py`](../src/train/train_lstm.py)) và `Mini-GPT` (Thành viên B) bắt buộc đọc chung duy nhất bộ dữ liệu `mini-gpt-vi-data` (`train.bin`, `val.bin`, `test.bin` mã hóa `dtype="<u2"`, `tokenizer.json` vocab $16{,}384$, tùy chọn `meta.json`) do Thành viên A đóng băng trên Kaggle Dataset.
+2. **Đơn vị hàm mất mát, BPC & `meta.json` (`src/eval/metrics.py`):**
    - `GPT.forward` trả về `val_loss` là Negative Log-Likelihood (NLL) trung bình theo **logarit tự nhiên (cơ số $e$, đơn vị nats/token)**.
-   - Thành viên C truyền trực tiếp giá trị này vào `compute_ppl(avg_nll)` ($\text{PPL} = \exp(\text{avg\_nll})$) và `compute_bpc(total_nll_nats, total_chars)` ($\text{BPC} = \frac{\text{total\_nll\_nats} / \ln 2}{\text{total\_chars}}$) để luôn báo cáo PPL song song với BPC (loại trừ sai lệch do cách chia token).
-3. **Bộ 50 prompt cố định (`src/eval/eval_prompts.json`):**
-   - Chứa đúng 50 prompt tiếng Việt cố định thuộc 5 nhóm (`id` $1 \dots 50$): `continuation` (1–10), `qa` (11–20), `explanation` (21–30), `writing` (31–40), `summarization_reasoning` (41–50).
-   - Ở Tuần 5, `src/train/sample_grid.py` của B sinh văn bản trên đúng 50 prompt này theo seed cố định và xuất file JSON/CSV để C gọi `evaluate_generated_texts(texts)` thu được `distinct_1`, `distinct_2`, `rep_4` và phục vụ chấm điểm Human Eval.
+   - Thành viên C truyền trực tiếp giá trị này vào `compute_ppl(avg_nll)` ($\text{PPL} = \exp(\text{avg\_nll})$) và `compute_bpc(total_nll_nats, total_chars)` ($\text{BPC} = \frac{\text{total\_nll\_nats} / \ln 2}{\text{total\_chars}}$). Số ký tự test chuẩn ưu tiên lấy từ `meta["splits"]["test"]["num_nfc_chars"]` trong `meta.json` (hoặc giải mã `tokenizer.decode(..., skip_special_tokens=True)`).
+3. **Bộ 50 prompt cố định & Sinh văn bản đánh giá (`src/eval/eval_prompts.json`, `src/eval/generate_eval.py`):**
+   - Chứa đúng 50 prompt tiếng Việt cố định thuộc 5 nhóm (`id` $1 \dots 50$): `continuation` (1–10), `qa` (11–20), `explanation` (21–30), `writing` (31–40), `summarization_reasoning` (41–50), với `END_OF_TEXT_ID = 1`.
+   - Ở Tuần 5, `src/train/sample_grid.py` của B sinh văn bản trên đúng 50 prompt này theo seed cố định và xuất file JSON/CSV (vào thư mục `results/` hoặc `outputs/` được `.gitignore` bỏ qua) tương thích trực tiếp với `evaluate_generated_texts(texts)` và cấu trúc `human_eval_sheet.csv` của Thành viên C.
 
 ---
 
@@ -166,9 +172,9 @@ Toàn bộ số đếm tham số dưới đây đã được kiểm chứng kh�
 
 ### 3.1. Cổng Dữ liệu & Nạp Token bằng `np.memmap`
 
-- Nguồn dữ liệu bắt buộc tại `/kaggle/input/mini-gpt-vi-data/` do Thành viên A cung cấp: `train.bin`, `val.bin`, `test.bin` (mã hóa kiểu `np.uint16`, 2 bytes/token) và `tokenizer.json` ($V = 16{,}384$).
-- Pipeline `src/train/train_lm.py` đọc file `.bin` bằng `np.memmap(..., dtype=np.uint16, mode="r")` để truy cập lát cắt ngẫu nhiên dài $T + 1 = 257$ token (`x = seq[:-1]`, `y = seq[1:]`) với mức tiêu thụ RAM gần bằng $0$.
-- Nếu thiếu bất kỳ file nào trong 4 file trên, `train_lm.py` ném `FileNotFoundError` ngay lập tức (không bao giờ tự sinh file giả).
+- Nguồn dữ liệu bắt buộc tại `/kaggle/input/mini-gpt-vi-data/` do Thành viên A cung cấp: `train.bin`, `val.bin`, `test.bin` (mã hóa kiểu `np.uint16` / `dtype="<u2"`, 2 bytes/token), `tokenizer.json` ($V = 16{,}384$) và tệp metadata tùy chọn `meta.json` (`splits.test.num_nfc_chars` phục vụ tính BPC thống nhất toàn nhóm).
+- Pipeline `src/train/train_lm.py` đọc file `.bin` bằng `np.memmap(..., dtype="<u2", mode="r")` để truy cập lát cắt ngẫu nhiên dài $T + 1 = 257$ token (`x = seq[:-1]`, `y = seq[1:]`) với mức tiêu thụ RAM gần bằng $0$.
+- Nếu thiếu bất kỳ file nào trong 4 file bắt buộc (`train.bin`, `val.bin`, `test.bin`, `tokenizer.json`), `train_lm.py` ném `FileNotFoundError` ngay lập tức (không bao giờ tự sinh file giả).
 
 ### 3.2. Độ chính xác hỗn hợp (`torch.amp` FP16 + `GradScaler`)
 
