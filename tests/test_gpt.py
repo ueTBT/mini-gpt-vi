@@ -435,7 +435,134 @@ def test_gpt_config_and_validation(tmp_path: Path) -> None:
     model = GPT(cfg)
     with pytest.raises(ValueError, match="2 chiều"):
         model(torch.tensor([1, 2, 3]))
-    with pytest.raises(ValueError, match="Độ dài chuỗi"):
+    with pytest.raises(ValueError, match="block_size"):
         model(torch.randint(0, 100, (1, cfg.block_size + 1)))
     with pytest.raises(ValueError, match="top_p"):
         model.generate(torch.randint(0, 100, (1, 4)), max_new_tokens=1, top_p=0.0)
+
+
+def test_ablation_config_flags() -> None:
+    """Kiểm chứng 3 cờ Micro-Ablation: norm_style, tie_weights và scale_residual_init."""
+    with pytest.raises(ValueError, match="norm_style"):
+        _make_tiny_config(norm_style="invalid")
+
+    torch.manual_seed(42)
+    cfg_pre = _make_tiny_config(norm_style="pre", tie_weights=True, scale_residual_init=True)
+    model_pre = GPT(cfg_pre)
+    model_pre.eval()
+
+    torch.manual_seed(42)
+    cfg_post = _make_tiny_config(norm_style="post", tie_weights=True, scale_residual_init=True)
+    model_post = GPT(cfg_post)
+    model_post.eval()
+
+    x1 = torch.randint(0, cfg_post.vocab_size, (2, 12))
+    x2 = x1.clone()
+    x2[:, 6:] = (x2[:, 6:] + 3) % cfg_post.vocab_size
+    targets = torch.randint(0, cfg_post.vocab_size, (2, 12))
+
+    # Post-LN vẫn phải bảo toàn tính nhân quả và cho phép backward bình thường
+    logits_post1, loss_post, attn_post = model_post(x1, targets=targets, return_attn_weights=True)
+    assert loss_post is not None and torch.isfinite(loss_post)
+    loss_post.backward()
+    with torch.no_grad():
+        logits_post2, _ = model_post(x2)
+        logits_pre1, _ = model_pre(x1)
+    assert torch.allclose(logits_post1[:, :6, :].detach(), logits_post2[:, :6, :], atol=1e-6)
+    assert not torch.allclose(logits_post1.detach(), logits_pre1, atol=1e-4)
+    upper_tri = torch.triu(torch.ones(12, 12, dtype=torch.bool), diagonal=1)
+    assert torch.equal(attn_post[0][:, :, upper_tri], torch.zeros_like(attn_post[0][:, :, upper_tri]))
+
+    # Tắt tie_weights tăng số tham số đúng bằng vocab_size * n_embd
+    cfg_untied = _make_tiny_config(tie_weights=False)
+    model_untied = GPT(cfg_untied)
+    assert model_untied.lm_head.weight is not model_untied.wte.weight
+    assert model_untied.count_parameters() == (
+        model_pre.count_parameters() + cfg_untied.vocab_size * cfg_untied.n_embd
+    )
+
+    # Tắt scale_residual_init giữ std khởi tạo lớp c_proj ở ~0.02 thay vì 0.02 / sqrt(2L)
+    cfg_unscaled = _make_tiny_config(
+        vocab_size=256, n_layer=8, n_head=4, n_embd=128, scale_residual_init=False
+    )
+    cfg_scaled = _make_tiny_config(
+        vocab_size=256, n_layer=8, n_head=4, n_embd=128, scale_residual_init=True
+    )
+    torch.manual_seed(7)
+    m_unscaled = GPT(cfg_unscaled)
+    torch.manual_seed(7)
+    m_scaled = GPT(cfg_scaled)
+    std_unscaled = m_unscaled.blocks[0].attn.c_proj.weight.std().item()
+    std_scaled = m_scaled.blocks[0].attn.c_proj.weight.std().item()
+    assert std_unscaled > std_scaled * 2.5
+
+
+def test_kv_cache_equivalence() -> None:
+    """Kiểm chứng KV-Cache khớp tuyệt đối với không cache cả trong lẫn ngoài block_size."""
+    torch.manual_seed(42)
+    config = _make_tiny_config(vocab_size=64, block_size=12, n_layer=3, n_head=2, n_embd=32, dropout=0.0)
+    model = GPT(config)
+    model.eval()
+
+    # 1. Đối chiếu logits từng bước forward(..., past_key_values=..., use_cache=True)
+    seq = torch.randint(0, config.vocab_size, (2, 9))
+    with torch.no_grad():
+        full_logits, _ = model(seq)
+        prefill_logits, _, cache = model(seq[:, :5], use_cache=True)
+        assert torch.allclose(full_logits[:, :5, :], prefill_logits, atol=1e-5, rtol=1e-5)
+        for pos_idx in range(5, seq.size(1)):
+            step_logits, _, cache = model(
+                seq[:, pos_idx : pos_idx + 1], past_key_values=cache, use_cache=True
+            )
+            assert torch.allclose(
+                full_logits[:, pos_idx : pos_idx + 1, :], step_logits, atol=1e-5, rtol=1e-5
+            )
+
+    # 2. Sinh trong phạm vi block_size (5 + 6 = 11 <= 12)
+    prompt_short = torch.randint(0, config.vocab_size, (2, 5))
+    out_cached_short = model.generate(prompt_short, max_new_tokens=6, temperature=0.0, use_cache=True)
+    out_nocache_short = model.generate(prompt_short, max_new_tokens=6, temperature=0.0, use_cache=False)
+    assert torch.equal(out_cached_short, out_nocache_short)
+
+    # 3. Sinh vượt ranh giới block_size (5 + 12 = 17 > 12 -> kích hoạt chuyển cửa sổ trượt)
+    out_cached_cross = model.generate(prompt_short, max_new_tokens=12, temperature=0.0, use_cache=True)
+    out_nocache_cross = model.generate(prompt_short, max_new_tokens=12, temperature=0.0, use_cache=False)
+    assert torch.equal(out_cached_cross, out_nocache_cross)
+
+    # 4. Prompt ban đầu dài >= block_size
+    prompt_long = torch.randint(0, config.vocab_size, (2, config.block_size))
+    out_cached_long = model.generate(prompt_long, max_new_tokens=5, temperature=0.0, use_cache=True)
+    out_nocache_long = model.generate(prompt_long, max_new_tokens=5, temperature=0.0, use_cache=False)
+    assert torch.equal(out_cached_long, out_nocache_long)
+
+    # 5. Kiểm tra lỗi truyền past_key_values sai số tầng
+    with pytest.raises(ValueError, match="tầng"):
+        model(seq[:, :1], past_key_values=cache[:1], use_cache=True)
+
+
+def test_predict_next_token_probs() -> None:
+    """Kiểm chứng predict_next_token_probs() cho Tab trực quan phân phối xác suất Demo."""
+    torch.manual_seed(42)
+    config = _make_tiny_config(vocab_size=64, block_size=12, dropout=0.1)
+    model = GPT(config)
+    prompt = torch.randint(0, config.vocab_size, (2, 15))  # Dài hơn block_size để test cắt ngữ cảnh
+
+    model.train()
+    top_probs, top_indices = model.predict_next_token_probs(
+        prompt, temperature=0.8, top_k=12, top_p=0.9, top_n=10
+    )
+    assert model.training is True
+    assert top_probs.shape == (2, 10)
+    assert top_indices.shape == (2, 10)
+    assert torch.all(top_probs[:, :-1] >= top_probs[:, 1:])
+    assert torch.all(top_probs >= 0.0)
+    assert torch.all(top_probs.sum(dim=-1) <= 1.0 + 1e-5)
+
+    # Greedy (temperature=0.0) dồn xác suất 1.0 vào ứng viên đầu tiên
+    greedy_probs, greedy_indices = model.predict_next_token_probs(prompt, temperature=0.0, top_n=5)
+    assert torch.allclose(greedy_probs[:, 0], torch.ones(2))
+    assert torch.allclose(greedy_probs[:, 1:], torch.zeros(2, 4))
+    assert torch.equal(
+        greedy_indices[:, 0],
+        model.generate(prompt, max_new_tokens=1, temperature=0.0)[:, -1],
+    )
