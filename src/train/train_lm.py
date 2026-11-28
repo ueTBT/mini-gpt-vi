@@ -1,0 +1,1178 @@
+"""Pipeline huấn luyện Pre-training Mini-GPT tiếng Việt trên Kaggle (Single GPU & T4 x2 DDP).
+
+Hỗ trợ:
+- Data Gate nghiêm ngặt (``train.bin``, ``val.bin``, ``tokenizer.json``, ``test.bin``)
+  kèm dấu vân tay ``data_fingerprint`` (SHA-256) và tuyệt đối không tạo dữ liệu giả.
+- Đọc ``np.memmap(..., dtype="<u2")`` không rò rỉ file descriptor, lấy mẫu phân shard
+  theo ``rank`` trên cụm DDP T4 x2 và đánh giá deterministic toàn tập.
+- Mixed Precision (``torch.amp`` FP16 + ``GradScaler``), ``AdamW`` phân nhóm decay,
+  ``Linear Warmup + Cosine LR Decay``, ``Gradient Accumulation`` và ``model.no_sync()``.
+- Lưu nguyên tử ``ckpt_latest.pt`` / ``ckpt_best.pt`` (gỡ sạch vỏ ``module.`` /
+  ``_orig_mod.``), giới hạn ổ < 20GB, bảo vệ ngắt phiên Kaggle 12h (``--max_wall_hours``),
+  watchdog NaN, log TensorBoard / W&B / CSV và tùy chọn sao lưu lên Hugging Face Hub.
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import csv
+import hashlib
+import inspect
+import json
+import math
+import os
+import random
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+import torch.distributed as dist
+from torch.nn.parallel import DistributedDataParallel as DDP
+
+try:
+    from src.eval.metrics import compute_bpc, compute_ppl
+    from src.models.gpt import GPT, GPTConfig
+except ModuleNotFoundError:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from src.eval.metrics import compute_bpc, compute_ppl
+    from src.models.gpt import GPT, GPTConfig
+
+try:
+    from torch.utils.tensorboard import SummaryWriter
+except ImportError:
+    SummaryWriter = None  # type: ignore[assignment]
+
+
+TRAIN_METRICS_HEADER = [
+    "run_id",
+    "model_config",
+    "n_params",
+    "git_commit",
+    "step",
+    "tokens_seen",
+    "train_loss",
+    "val_loss",
+    "val_ppl",
+    "lr",
+    "dt_ms",
+    "tok_per_sec",
+    "peak_vram_mb",
+    "hardware",
+]
+
+
+@dataclass
+class DistributedContext:
+    """Thông tin tiến trình huấn luyện đơn GPU/CPU hoặc đa GPU DDP."""
+
+    rank: int = 0
+    local_rank: int = 0
+    world_size: int = 1
+    is_distributed: bool = False
+    is_master: bool = True
+    device: torch.device = field(default_factory=lambda: torch.device("cpu"))
+
+
+class GracefulStopFlag:
+    """Cờ bắt tín hiệu dừng phiên (SIGTERM/SIGINT) để lưu checkpoint an toàn."""
+
+    def __init__(self) -> None:
+        self.stop_requested = False
+        self.signal_name: str | None = None
+
+    def request_stop(self, signum: int, _frame: Any) -> None:
+        self.stop_requested = True
+        try:
+            self.signal_name = signal.Signals(signum).name
+        except ValueError:
+            self.signal_name = str(signum)
+
+
+def setup_distributed() -> DistributedContext:
+    """Khởi tạo ngữ cảnh thiết bị và nhóm tiến trình DDP khi chạy qua ``torchrun``."""
+    world_size = int(os.environ.get("WORLD_SIZE", "1"))
+    rank = int(os.environ.get("RANK", "0"))
+    local_rank = int(os.environ.get("LOCAL_RANK", "0"))
+    has_cuda = torch.cuda.is_available()
+
+    if world_size > 1:
+        backend = "nccl" if has_cuda else "gloo"
+        if not dist.is_initialized():
+            dist.init_process_group(backend=backend)
+        if has_cuda:
+            torch.cuda.set_device(local_rank)
+            device = torch.device("cuda", local_rank)
+        else:
+            device = torch.device("cpu")
+        return DistributedContext(
+            rank=rank,
+            local_rank=local_rank,
+            world_size=world_size,
+            is_distributed=True,
+            is_master=(rank == 0),
+            device=device,
+        )
+
+    device = torch.device("cuda", 0) if has_cuda else torch.device("cpu")
+    return DistributedContext(
+        rank=0,
+        local_rank=0,
+        world_size=1,
+        is_distributed=False,
+        is_master=True,
+        device=device,
+    )
+
+
+def cleanup_distributed(ctx: DistributedContext) -> None:
+    """Giải phóng nhóm tiến trình DDP sau khi kết thúc huấn luyện."""
+    if ctx.is_distributed and dist.is_initialized():
+        dist.destroy_process_group()
+
+
+def set_seed(seed: int) -> None:
+    """Cố định seed ngẫu nhiên trên Python, NumPy và PyTorch."""
+    random.seed(seed)
+    np.random.seed(seed)
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def _capture_rng_states() -> dict[str, Any]:
+    """Lưu trạng thái bộ sinh ngẫu nhiên để resume giữ liên tục dropout và thứ tự mẫu."""
+    states: dict[str, Any] = {
+        "python": random.getstate(),
+        "numpy": np.random.get_state(),
+        "torch_cpu": torch.get_rng_state(),
+    }
+    if torch.cuda.is_available():
+        states["torch_cuda"] = torch.cuda.get_rng_state_all()
+    return states
+
+
+def _restore_rng_states(states: dict[str, Any] | None) -> None:
+    """Khôi phục trạng thái bộ sinh ngẫu nhiên từ checkpoint."""
+    if not states:
+        return
+    if "python" in states:
+        random.setstate(states["python"])
+    if "numpy" in states:
+        np.random.set_state(states["numpy"])
+    if "torch_cpu" in states:
+        cpu_state = states["torch_cpu"]
+        if isinstance(cpu_state, torch.Tensor):
+            torch.set_rng_state(cpu_state.cpu().to(torch.uint8))
+    if torch.cuda.is_available() and "torch_cuda" in states:
+        cuda_states = states["torch_cuda"]
+        if isinstance(cuda_states, list) and len(cuda_states) == torch.cuda.device_count():
+            torch.cuda.set_rng_state_all([s.cpu().to(torch.uint8) for s in cuda_states])
+
+
+def get_git_commit_short(repo_root: Path | None = None) -> str:
+    """Lấy mã commit ngắn hiện tại để truy vết thí nghiệm (trả về 'unknown' nếu lỗi)."""
+    cwd = repo_root or Path(__file__).resolve().parents[2]
+    try:
+        proc = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            check=False,
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return proc.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+    return "unknown"
+
+
+def validate_data_dir(data_dir: Path, require_test: bool = True) -> dict[str, Path]:
+    """Cổng kiểm tra dữ liệu thật từ Thành viên A (tuyệt đối không tự tạo dữ liệu giả).
+
+    Args:
+        data_dir: Thư mục chứa dataset (mặc định ``/kaggle/input/mini-gpt-vi-data``).
+        require_test: Có bắt buộc kiểm tra sự tồn tại của ``test.bin`` hay không.
+
+    Returns:
+        Dictionary ánh xạ tên tệp tới đường dẫn ``Path`` đã xác thực tồn tại.
+
+    Raises:
+        FileNotFoundError: Nếu thiếu thư mục hoặc bất kỳ tệp bắt buộc nào.
+    """
+    if not data_dir.exists() or not data_dir.is_dir():
+        raise FileNotFoundError(
+            f"Không tìm thấy thư mục dữ liệu: {data_dir}. "
+            "Cần gắn Kaggle Dataset 'mini-gpt-vi-data' của Thành viên A trước khi chạy; "
+            "theo quy tắc Zero-Fabrication, train_lm.py không tự sinh file .bin giả."
+        )
+
+    required = ["train.bin", "val.bin", "tokenizer.json"]
+    if require_test:
+        required.append("test.bin")
+
+    missing = [name for name in required if not (data_dir / name).is_file()]
+    if missing:
+        raise FileNotFoundError(
+            f"Thiếu tệp dữ liệu bắt buộc tại {data_dir}: {missing}. "
+            "Hãy đợi Thành viên A cập nhật đủ bộ train.bin, val.bin, test.bin và tokenizer.json."
+        )
+
+    resolved = {name: data_dir / name for name in required}
+    meta_path = data_dir / "meta.json"
+    if meta_path.is_file():
+        resolved["meta.json"] = meta_path
+    return resolved
+
+
+def compute_data_fingerprint(data_dir: Path) -> dict[str, Any]:
+    """Tính dấu vân tay SHA-256 (64 KB đầu) + kích thước byte để chứng minh dùng chung dataset."""
+    fingerprint: dict[str, Any] = {}
+    for fname in ("train.bin", "val.bin", "test.bin", "tokenizer.json", "meta.json"):
+        fpath = data_dir / fname
+        if not fpath.is_file():
+            continue
+        size_bytes = fpath.stat().st_size
+        with fpath.open("rb") as f:
+            head_bytes = f.read(65536)
+        entry: dict[str, Any] = {
+            "size_bytes": size_bytes,
+            "sha256_head_64k": hashlib.sha256(head_bytes).hexdigest(),
+        }
+        if fname.endswith(".bin"):
+            entry["num_tokens"] = size_bytes // 2
+        fingerprint[fname] = entry
+    return fingerprint
+
+
+def open_token_memmap(path: Path, min_tokens: int, vocab_size: int) -> np.memmap:
+    """Mở tệp nhị phân ``np.uint16`` (``<u2``) và kiểm tra tính hợp lệ token ID."""
+    if not path.is_file():
+        raise FileNotFoundError(f"Không tìm thấy tệp token nhị phân: {path}")
+    size_bytes = path.stat().st_size
+    if size_bytes % 2 != 0:
+        raise ValueError(
+            f"Tệp {path} có kích thước {size_bytes} bytes không chia hết cho 2 (np.uint16)."
+        )
+
+    arr = np.memmap(path, dtype="<u2", mode="r")
+    if len(arr) < min_tokens:
+        raise ValueError(
+            f"Tệp {path} chỉ có {len(arr):,} tokens, nhỏ hơn ngưỡng tối thiểu {min_tokens:,}."
+        )
+
+    sample_span = min(4096, len(arr))
+    head_max = int(arr[:sample_span].max())
+    tail_max = int(arr[-sample_span:].max())
+    max_token = max(head_max, tail_max)
+    if max_token >= vocab_size:
+        raise ValueError(
+            f"Tệp {path} chứa token ID {max_token} >= vocab_size={vocab_size}. "
+            "Kiểm tra lại sự đồng bộ giữa tokenizer.json và config YAML."
+        )
+    return arr
+
+
+def sample_train_batch(
+    bin_path: Path,
+    batch_size: int,
+    block_size: int,
+    device: torch.device,
+    batch_seed: int,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Lấy ngẫu nhiên 1 micro-batch từ ``train.bin`` theo ``batch_seed`` phân shard từng rank.
+
+    Mở lại ``np.memmap`` trong từng lần lấy mẫu để tránh giữ quá nhiều file handle
+    và đảm bảo khi chạy DDP hoặc ``--resume``, thứ tự lát cắt dữ liệu được tái lập chính xác.
+    """
+    data = np.memmap(bin_path, dtype="<u2", mode="r")
+    try:
+        n_tokens = len(data)
+        if n_tokens <= block_size:
+            raise ValueError(
+                f"Dữ liệu {bin_path} có {n_tokens} tokens, cần > block_size={block_size}."
+            )
+        rng = np.random.default_rng(batch_seed)
+        starts = rng.integers(0, n_tokens - block_size, size=batch_size, dtype=np.int64)
+        offsets = np.arange(block_size + 1, dtype=np.int64)
+        batch = np.asarray(data[starts[:, None] + offsets[None, :]], dtype=np.int64)
+    finally:
+        del data
+
+    x = torch.from_numpy(np.ascontiguousarray(batch[:, :-1])).to(device=device, dtype=torch.long)
+    y = torch.from_numpy(np.ascontiguousarray(batch[:, 1:])).to(device=device, dtype=torch.long)
+    return x, y
+
+
+@torch.no_grad()
+def evaluate_split(
+    model: torch.nn.Module,
+    bin_path: Path,
+    batch_size: int,
+    block_size: int,
+    max_batches: int,
+    device: torch.device,
+    use_amp: bool,
+    ctx: DistributedContext,
+) -> tuple[float, float, int]:
+    """Đánh giá deterministic theo các đoạn không chồng lấn trên toàn split (hỗ trợ DDP).
+
+    Args:
+        model: Mô hình GPT (đã bọc DDP hoặc thuần).
+        bin_path: Đường dẫn ``val.bin`` hoặc ``test.bin``.
+        batch_size: Kích thước batch khi đánh giá.
+        block_size: Độ dài ngữ cảnh ``T``.
+        max_batches: Số batch tối đa (``<= 0`` nghĩa là quét toàn bộ split).
+        device: Thiết bị tính toán.
+        use_amp: Có bật ``torch.amp.autocast("cuda", fp16)`` hay không.
+        ctx: Ngữ cảnh phân tán DDP.
+
+    Returns:
+        Tuple ``(avg_nll_nats, total_nll_nats, total_tokens)``.
+    """
+    was_training = model.training
+    model.eval()
+    amp_enabled = use_amp and device.type == "cuda"
+
+    data = np.memmap(bin_path, dtype="<u2", mode="r")
+    total_nll_nats = 0.0
+    total_tokens = 0
+    try:
+        n_tokens = len(data)
+        if n_tokens <= block_size:
+            raise ValueError(
+                f"Tệp đánh giá {bin_path} chỉ có {n_tokens} tokens, cần > block_size={block_size}."
+            )
+
+        starts = np.arange(0, n_tokens - block_size, block_size, dtype=np.int64)
+        all_batches = [starts[i : i + batch_size] for i in range(0, len(starts), batch_size)]
+        if max_batches > 0:
+            all_batches = all_batches[:max_batches]
+
+        offsets = np.arange(block_size + 1, dtype=np.int64)
+        for batch_idx, batch_starts in enumerate(all_batches):
+            if ctx.is_distributed and (batch_idx % ctx.world_size != ctx.rank):
+                continue
+            chunk = np.asarray(
+                data[batch_starts[:, None] + offsets[None, :]], dtype=np.int64
+            )
+            x = torch.from_numpy(np.ascontiguousarray(chunk[:, :-1])).to(device=device, dtype=torch.long)
+            y = torch.from_numpy(np.ascontiguousarray(chunk[:, 1:])).to(device=device, dtype=torch.long)
+
+            with torch.amp.autocast("cuda", dtype=torch.float16, enabled=amp_enabled):
+                _, loss = model(x, targets=y)  # type: ignore[misc]
+            assert loss is not None
+            n_items = int(y.numel())
+            total_nll_nats += float(loss.item()) * n_items
+            total_tokens += n_items
+    finally:
+        del data
+        if was_training:
+            model.train()
+
+    if ctx.is_distributed:
+        reduce_device = device if device.type == "cuda" else torch.device("cpu")
+        stats = torch.tensor(
+            [total_nll_nats, float(total_tokens)],
+            dtype=torch.float64,
+            device=reduce_device,
+        )
+        dist.all_reduce(stats, op=dist.ReduceOp.SUM)
+        total_nll_nats = float(stats[0].item())
+        total_tokens = round(stats[1].item())
+
+    if total_tokens <= 0:
+        raise ValueError(f"Không có token hợp lệ nào được đánh giá từ {bin_path}.")
+    avg_nll_nats = total_nll_nats / total_tokens
+    return avg_nll_nats, total_nll_nats, total_tokens
+
+
+def count_test_chars(test_bin_path: Path, data_dir: Path) -> tuple[int, str]:
+    """Đếm số ký tự chuẩn của tập test theo thứ tự ưu tiên của Thành viên C."""
+    meta_path = data_dir / "meta.json"
+    if meta_path.is_file():
+        try:
+            meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            value = int(meta["splits"]["test"]["num_nfc_chars"])
+            if value > 0:
+                return value, "Đã dùng splits.test.num_nfc_chars từ meta.json."
+        except (KeyError, TypeError, ValueError, json.JSONDecodeError):
+            pass
+
+    tokenizer_path = data_dir / "tokenizer.json"
+    if tokenizer_path.is_file():
+        try:
+            from tokenizers import Tokenizer
+
+            tokenizer = Tokenizer.from_file(str(tokenizer_path))
+            data = np.memmap(test_bin_path, dtype="<u2", mode="r")
+            try:
+                total_chars = 0
+                for start in range(0, len(data), 4096):
+                    chunk = [int(t) for t in data[start : start + 4096]]
+                    total_chars += len(tokenizer.decode(chunk, skip_special_tokens=True))
+            finally:
+                del data
+            if total_chars > 0:
+                return total_chars, "Đã giải mã test.bin bằng tokenizer.json (skip_special_tokens=True)."
+        except ImportError:
+            pass
+
+    data = np.memmap(test_bin_path, dtype="<u2", mode="r")
+    try:
+        est = len(data) * 4
+    finally:
+        del data
+    return est, "Ước lượng thô 4 ký tự/token vì thiếu meta.json và tokenizers."
+
+
+def unwrap_model(model: torch.nn.Module) -> torch.nn.Module:
+    """Gỡ toàn bộ lớp bọc ``DistributedDataParallel`` (``.module``) và ``torch.compile`` (``_orig_mod``)."""
+    current = model
+    while hasattr(current, "module") or hasattr(current, "_orig_mod"):
+        if hasattr(current, "module"):
+            current = current.module  # type: ignore[assignment]
+        elif hasattr(current, "_orig_mod"):
+            current = current._orig_mod  # type: ignore[assignment]
+    return current
+
+
+def strip_state_dict_prefixes(state_dict: dict[str, Any]) -> dict[str, Any]:
+    """Loại bỏ tiền tố ``module.`` và ``_orig_mod.`` ở mọi cấp lồng nhau trong ``state_dict``."""
+    cleaned: dict[str, Any] = {}
+    for key, value in state_dict.items():
+        new_key = key
+        while new_key.startswith(("module.", "_orig_mod.")):
+            if new_key.startswith("module."):
+                new_key = new_key[len("module.") :]
+            elif new_key.startswith("_orig_mod."):
+                new_key = new_key[len("_orig_mod.") :]
+        cleaned[new_key] = value
+    return cleaned
+
+
+def configure_optimizer(
+    model: GPT,
+    lr: float,
+    weight_decay: float,
+    betas: tuple[float, float],
+    device_type: str,
+) -> torch.optim.AdamW:
+    """Khởi tạo ``AdamW`` phân nhóm decay (2D có decay, 1D LayerNorm/bias không decay)."""
+    seen_ptrs: set[int] = set()
+    decay_params: list[torch.nn.Parameter] = []
+    nodecay_params: list[torch.nn.Parameter] = []
+
+    for param in model.parameters():
+        if not param.requires_grad:
+            continue
+        ptr = param.data_ptr()
+        if ptr in seen_ptrs:
+            continue
+        seen_ptrs.add(ptr)
+        if param.dim() >= 2:
+            decay_params.append(param)
+        else:
+            nodecay_params.append(param)
+
+    param_groups = [
+        {"params": decay_params, "weight_decay": weight_decay},
+        {"params": nodecay_params, "weight_decay": 0.0},
+    ]
+    kwargs: dict[str, Any] = {"lr": lr, "betas": betas, "eps": 1e-8}
+    if device_type == "cuda" and "fused" in inspect.signature(torch.optim.AdamW).parameters:
+        kwargs["fused"] = True
+    return torch.optim.AdamW(param_groups, **kwargs)
+
+
+def get_lr(
+    step: int,
+    warmup_steps: int,
+    max_steps: int,
+    max_lr: float,
+    min_lr: float,
+) -> float:
+    """Tính learning rate theo lịch trình Linear Warmup + Cosine Decay."""
+    if warmup_steps > 0 and step < warmup_steps:
+        return max_lr * float(step + 1) / float(warmup_steps)
+    if step >= max_steps or max_steps <= warmup_steps:
+        return min_lr
+    progress = float(step - warmup_steps) / float(max(1, max_steps - warmup_steps))
+    coeff = 0.5 * (1.0 + math.cos(math.pi * progress))
+    return min_lr + coeff * (max_lr - min_lr)
+
+
+def _make_grad_scaler(enabled: bool) -> Any:
+    """Tạo GradScaler tương thích mọi phiên bản PyTorch 2.x."""
+    if hasattr(torch.amp, "GradScaler"):
+        try:
+            return torch.amp.GradScaler("cuda", enabled=enabled)
+        except TypeError:
+            return torch.amp.GradScaler(enabled=enabled)
+    return torch.cuda.amp.GradScaler(enabled=enabled)
+
+
+def save_checkpoint_atomic(path: Path, payload: dict[str, Any]) -> None:
+    """Ghi checkpoint nguyên tử qua tệp tạm ``.tmp`` rồi ``os.replace`` tránh hỏng file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(path.suffix + ".tmp")
+    torch.save(payload, tmp_path)
+    os.replace(tmp_path, path)
+
+
+def _build_checkpoint_payload(
+    raw_model: GPT,
+    optimizer: torch.optim.Optimizer,
+    scaler: Any,
+    completed_steps: int,
+    tokens_seen: int,
+    train_loss: float,
+    val_loss: float,
+    best_val_loss: float,
+    args: argparse.Namespace,
+    git_commit: str,
+    data_fingerprint: dict[str, Any],
+) -> dict[str, Any]:
+    """Đóng gói dictionary checkpoint chuẩn khớp hợp đồng với Thành viên A và C."""
+    raw_sd = raw_model.state_dict()
+    return {
+        "config": raw_model.config.to_dict(),
+        "model_state_dict": strip_state_dict_prefixes(raw_sd),
+        "optimizer_state_dict": optimizer.state_dict(),
+        "scheduler_state_dict": {
+            "step": completed_steps,
+            "max_steps": args.max_steps,
+            "warmup_steps": args.warmup_steps,
+            "max_lr": args.lr,
+            "min_lr": args.min_lr,
+        },
+        "scaler_state_dict": scaler.state_dict() if scaler.is_enabled() else None,
+        "step": completed_steps,
+        "tokens_seen": tokens_seen,
+        "train_loss": float(train_loss),
+        "val_loss": float(val_loss),
+        "best_val_loss": float(best_val_loss),
+        "git_commit": git_commit,
+        "data_fingerprint": data_fingerprint,
+        "rng_states": _capture_rng_states(),
+    }
+
+
+def _append_metrics_csv(csv_path: Path, row: dict[str, Any]) -> None:
+    """Ghi thêm một dòng log chuẩn vào ``train_metrics.csv``."""
+    csv_path.parent.mkdir(parents=True, exist_ok=True)
+    write_header = not csv_path.exists() or csv_path.stat().st_size == 0
+    with csv_path.open("a", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=TRAIN_METRICS_HEADER)
+        if write_header:
+            writer.writeheader()
+        writer.writerow(row)
+
+
+def _sync_artifacts_to_hf(
+    files: Sequence[Path],
+    hf_repo_id: str,
+    path_prefix: str,
+) -> None:
+    """Tùy chọn đồng bộ checkpoint/log lên Hugging Face Hub bằng ``HF_TOKEN``."""
+    if not hf_repo_id:
+        return
+    token = os.environ.get("HF_TOKEN", "").strip()
+    if not token:
+        print("[HF Hub] Có --hf_repo_id nhưng thiếu biến môi trường HF_TOKEN; bỏ qua sync.")
+        return
+    try:
+        from huggingface_hub import HfApi
+
+        api = HfApi(token=token)
+        api.create_repo(repo_id=hf_repo_id, repo_type="model", private=True, exist_ok=True)
+        for fpath in files:
+            if not fpath.is_file():
+                continue
+            remote_path = f"{path_prefix.rstrip('/')}/{fpath.name}".lstrip("/")
+            api.upload_file(
+                path_or_fileobj=str(fpath),
+                path_in_repo=remote_path,
+                repo_id=hf_repo_id,
+                repo_type="model",
+            )
+        print(f"[HF Hub] Đã đồng bộ {[f.name for f in files if f.is_file()]} -> {hf_repo_id}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[HF Hub Warning] Không thể upload lúc này (huấn luyện vẫn an toàn): {exc}")
+
+
+def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
+    """Phân tích và kiểm tra các tham số dòng lệnh của pipeline Pre-training."""
+    parser = argparse.ArgumentParser(
+        description="Huấn luyện Pre-training Mini-GPT tiếng Việt (AMP FP16, T4 x2 DDP, Resume)."
+    )
+    parser.add_argument("--config", type=Path, required=True, help="Đường dẫn file config YAML.")
+    parser.add_argument(
+        "--data_dir",
+        type=Path,
+        default=Path("/kaggle/input/mini-gpt-vi-data"),
+        help="Thư mục dữ liệu từ Thành viên A.",
+    )
+    parser.add_argument(
+        "--out_dir",
+        type=Path,
+        default=Path("checkpoints/gpt_run"),
+        help="Thư mục lưu ckpt_latest.pt và ckpt_best.pt.",
+    )
+    parser.add_argument(
+        "--log_dir",
+        type=Path,
+        default=Path("outputs/logs/gpt_run"),
+        help="Thư mục lưu train_metrics.csv, run_manifest.json và TensorBoard.",
+    )
+    parser.add_argument("--run_name", type=str, default="", help="Tên định danh lượt chạy.")
+    parser.add_argument("--batch_size", type=int, default=32, help="Micro-batch size trên mỗi GPU.")
+    parser.add_argument("--grad_accum_steps", type=int, default=8, help="Số bước tích lũy gradient.")
+    parser.add_argument("--max_steps", type=int, default=20000, help="Tổng số optimizer step.")
+    parser.add_argument("--lr", type=float, default=6e-4, help="Learning rate cực đại.")
+    parser.add_argument("--min_lr", type=float, default=-1.0, help="Learning rate tối thiểu (<0: 0.1*lr).")
+    parser.add_argument("--warmup_steps", type=int, default=-1, help="Số bước warmup (<0: tự chọn 3% max_steps).")
+    parser.add_argument("--weight_decay", type=float, default=0.1, help="Weight decay cho ma trận >= 2D.")
+    parser.add_argument("--beta1", type=float, default=0.9, help="AdamW beta1.")
+    parser.add_argument("--beta2", type=float, default=0.95, help="AdamW beta2.")
+    parser.add_argument("--grad_clip", type=float, default=1.0, help="Ngưỡng cắt chuẩn gradient.")
+    parser.add_argument("--amp", action="store_true", help="Bật torch.amp FP16 + GradScaler trên CUDA.")
+    parser.add_argument("--resume", type=Path, default=None, help="Đường dẫn ckpt_latest.pt để resume.")
+    parser.add_argument("--eval_interval", type=int, default=250, help="Chu kỳ đánh giá validation.")
+    parser.add_argument("--eval_iters", type=int, default=50, help="Số batch validation mỗi lần đánh giá (<=0: toàn tập).")
+    parser.add_argument("--log_interval", type=int, default=25, help="Chu kỳ in log huấn luyện.")
+    parser.add_argument("--save_interval", type=int, default=250, help="Chu kỳ lưu ckpt_latest.pt.")
+    parser.add_argument("--seed", type=int, default=42, help="Hạt giống ngẫu nhiên.")
+    parser.add_argument(
+        "--max_wall_hours",
+        type=float,
+        default=11.4,
+        help="Tự động lưu & dừng an toàn trước mốc 12h Kaggle (<=0 để tắt).",
+    )
+    parser.add_argument(
+        "--milestone_tokens",
+        type=int,
+        default=0,
+        help="Nếu >0, lưu snapshot riêng ckpt_scaling_snapshot.pt khi vượt ngưỡng token này.",
+    )
+    parser.add_argument("--hf_repo_id", type=str, default="", help="Repo ID trên Hugging Face Hub để backup.")
+    parser.add_argument("--hf_path_prefix", type=str, default="", help="Thư mục con trên HF Hub.")
+    parser.add_argument("--wandb", action="store_true", help="Gửi log sang Weights & Biases (cần WANDB_API_KEY).")
+    parser.add_argument("--wandb_project", type=str, default="mini-gpt-vi", help="Tên project W&B.")
+    parser.add_argument("--no_tensorboard", action="store_true", help="Tắt ghi event TensorBoard.")
+    parser.add_argument("--no_eval_test", action="store_true", help="Bỏ qua bước đánh giá tập test cuối run.")
+
+    args = parser.parse_args(argv)
+
+    for name in ("batch_size", "grad_accum_steps", "max_steps", "eval_interval", "log_interval", "save_interval"):
+        if getattr(args, name) <= 0:
+            parser.error(f"--{name} phải lớn hơn 0.")
+    if args.lr <= 0.0 or args.weight_decay < 0.0 or args.grad_clip <= 0.0:
+        parser.error("lr và grad_clip phải > 0; weight_decay phải >= 0.")
+    if args.min_lr < 0.0:
+        args.min_lr = 0.1 * args.lr
+    if args.warmup_steps < 0:
+        args.warmup_steps = max(1, min(1000, int(0.03 * args.max_steps)))
+    if not args.run_name:
+        args.run_name = args.out_dir.name or args.config.stem
+    return args
+
+
+def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
+    """Chạy toàn bộ vòng đời huấn luyện Pre-training và trả về tóm tắt kết quả."""
+    args = parse_args(argv)
+    ctx = setup_distributed()
+    stop_flag = GracefulStopFlag()
+    signal.signal(signal.SIGTERM, stop_flag.request_stop)
+    signal.signal(signal.SIGINT, stop_flag.request_stop)
+
+    start_wall = time.monotonic()
+    tb_writer: Any = None
+    wandb_run: Any = None
+
+    try:
+        set_seed(args.seed + ctx.rank)
+        config = GPTConfig.from_yaml(args.config)
+        data_paths = validate_data_dir(args.data_dir, require_test=not args.no_eval_test)
+        data_fingerprint = compute_data_fingerprint(args.data_dir)
+
+        train_bin = data_paths["train.bin"]
+        val_bin = data_paths["val.bin"]
+        test_bin = data_paths.get("test.bin")
+
+        # Xác thực tính hợp lệ memmap sớm trước khi cấp phát GPU VRAM
+        _tr = open_token_memmap(train_bin, min_tokens=config.block_size + 1, vocab_size=config.vocab_size)
+        _va = open_token_memmap(val_bin, min_tokens=config.block_size + 1, vocab_size=config.vocab_size)
+        del _tr, _va
+        if test_bin is not None:
+            _te = open_token_memmap(test_bin, min_tokens=config.block_size + 1, vocab_size=config.vocab_size)
+            del _te
+
+        model: torch.nn.Module = GPT(config).to(ctx.device)
+        raw_model = unwrap_model(model)
+        assert isinstance(raw_model, GPT)
+
+        n_params = raw_model.count_parameters(non_embedding=False)
+        git_commit = get_git_commit_short()
+        tokens_per_step = args.batch_size * config.block_size * args.grad_accum_steps * ctx.world_size
+        hardware_label = (
+            f"{torch.cuda.get_device_name(ctx.device)} x{ctx.world_size}"
+            if ctx.device.type == "cuda"
+            else "CPU"
+        )
+        amp_enabled = bool(args.amp and ctx.device.type == "cuda")
+
+        optimizer = configure_optimizer(
+            raw_model,
+            lr=args.lr,
+            weight_decay=args.weight_decay,
+            betas=(args.beta1, args.beta2),
+            device_type=ctx.device.type,
+        )
+        scaler = _make_grad_scaler(enabled=amp_enabled)
+
+        start_step = 0
+        tokens_seen = 0
+        best_val_loss = float("inf")
+        last_val_loss = float("nan")
+        last_train_loss = float("nan")
+        milestone_saved = False
+
+        if args.resume is not None:
+            if not args.resume.is_file():
+                raise FileNotFoundError(f"Không tìm thấy checkpoint để resume: {args.resume}")
+            ckpt = torch.load(args.resume, map_location="cpu", weights_only=False)
+            raw_model.load_state_dict(strip_state_dict_prefixes(ckpt["model_state_dict"]))
+            optimizer.load_state_dict(ckpt["optimizer_state_dict"])
+            if ckpt.get("scaler_state_dict") is not None and scaler.is_enabled():
+                scaler.load_state_dict(ckpt["scaler_state_dict"])
+            start_step = int(ckpt.get("step", 0))
+            tokens_seen = int(ckpt.get("tokens_seen", 0))
+            best_val_loss = float(ckpt.get("best_val_loss", float("inf")))
+            last_val_loss = float(ckpt.get("val_loss", float("nan")))
+            last_train_loss = float(ckpt.get("train_loss", float("nan")))
+            _restore_rng_states(ckpt.get("rng_states"))
+            milestone_saved = (args.out_dir / "ckpt_scaling_snapshot.pt").is_file()
+            if ctx.is_master:
+                print(
+                    f"[Resume] Khôi phục từ {args.resume} | step={start_step} | "
+                    f"tokens_seen={tokens_seen:,} | best_val_loss={best_val_loss:.4f}"
+                )
+
+        if ctx.is_distributed:
+            device_ids = [ctx.local_rank] if ctx.device.type == "cuda" else None
+            model = DDP(model, device_ids=device_ids)
+
+        csv_path = args.log_dir / "train_metrics.csv"
+        manifest_path = args.log_dir / "run_manifest.json"
+        manifest_data: dict[str, Any] = {}
+        if ctx.is_master:
+            args.out_dir.mkdir(parents=True, exist_ok=True)
+            args.log_dir.mkdir(parents=True, exist_ok=True)
+            if not args.no_tensorboard and SummaryWriter is not None:
+                tb_writer = SummaryWriter(log_dir=str(args.log_dir / "tensorboard"))
+            if args.wandb:
+                try:
+                    import wandb
+
+                    wandb_run = wandb.init(
+                        project=args.wandb_project,
+                        name=args.run_name,
+                        config={
+                            **config.to_dict(),
+                            "n_params": n_params,
+                            "lr": args.lr,
+                            "min_lr": args.min_lr,
+                            "warmup_steps": args.warmup_steps,
+                            "max_steps": args.max_steps,
+                            "batch_size": args.batch_size,
+                            "grad_accum_steps": args.grad_accum_steps,
+                            "tokens_per_step": tokens_per_step,
+                            "world_size": ctx.world_size,
+                            "git_commit": git_commit,
+                        },
+                        resume="allow",
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    print(f"[W&B Warning] Bỏ qua W&B do không thể khởi tạo: {exc}")
+
+            manifest_data = {
+                "run_id": args.run_name,
+                "model_config": str(args.config),
+                "config": config.to_dict(),
+                "n_params": n_params,
+                "git_commit": git_commit,
+                "hardware": hardware_label,
+                "world_size": ctx.world_size,
+                "tokens_per_step": tokens_per_step,
+                "amp_fp16": amp_enabled,
+                "data_fingerprint": data_fingerprint,
+                "start_step": start_step,
+                "max_steps": args.max_steps,
+            }
+            manifest_path.write_text(
+                json.dumps(manifest_data, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            print(
+                f"[Start] run={args.run_name} | params={n_params:,} | {hardware_label} | "
+                f"amp={amp_enabled} | tokens/step={tokens_per_step:,} | commit={git_commit}"
+            )
+
+        loss_ema: float | None = None
+        completed_steps = start_step
+        stopped_early_reason: str | None = None
+
+        for step_idx in range(start_step, args.max_steps):
+            step_t0 = time.perf_counter()
+            current_lr = get_lr(step_idx, args.warmup_steps, args.max_steps, args.lr, args.min_lr)
+            for group in optimizer.param_groups:
+                group["lr"] = current_lr
+
+            model.train()
+            optimizer.zero_grad(set_to_none=True)
+            accum_loss = 0.0
+
+            for micro_step in range(args.grad_accum_steps):
+                batch_seed = (
+                    args.seed
+                    + step_idx * 10_007
+                    + micro_step * max(1, ctx.world_size)
+                    + ctx.rank
+                )
+                x, y = sample_train_batch(
+                    train_bin,
+                    batch_size=args.batch_size,
+                    block_size=config.block_size,
+                    device=ctx.device,
+                    batch_seed=batch_seed,
+                )
+
+                sync_context = (
+                    model.no_sync()
+                    if (ctx.is_distributed and micro_step < args.grad_accum_steps - 1)
+                    else contextlib.nullcontext()
+                )
+                with sync_context:
+                    with torch.amp.autocast("cuda", dtype=torch.float16, enabled=amp_enabled):
+                        _, loss = model(x, targets=y)  # type: ignore[misc]
+                    assert loss is not None
+                    scaled_loss = loss / float(args.grad_accum_steps)
+                    accum_loss += float(scaled_loss.item())
+                    if amp_enabled:
+                        scaler.scale(scaled_loss).backward()
+                    else:
+                        scaled_loss.backward()
+
+            if ctx.is_distributed:
+                reduce_dev = ctx.device if ctx.device.type == "cuda" else torch.device("cpu")
+                loss_t = torch.tensor([accum_loss], dtype=torch.float64, device=reduce_dev)
+                dist.all_reduce(loss_t, op=dist.ReduceOp.AVG)
+                accum_loss = float(loss_t.item())
+
+            if not math.isfinite(accum_loss):
+                if ctx.is_master:
+                    print(
+                        f"[WATCHDOG] Phát hiện loss không hữu hạn ({accum_loss}) ở step "
+                        f"{step_idx + 1}; bỏ qua bước cập nhật trọng số."
+                    )
+                optimizer.zero_grad(set_to_none=True)
+                if amp_enabled:
+                    scaler.update()
+                completed_steps = step_idx + 1
+                tokens_seen += tokens_per_step
+                continue
+
+            if (
+                ctx.is_master
+                and loss_ema is not None
+                and completed_steps > max(args.warmup_steps, 10)
+                and accum_loss > 3.0 * loss_ema
+            ):
+                print(
+                    f"[WATCHDOG] Cảnh báo loss tăng đột biến ở step {step_idx + 1}: "
+                    f"{accum_loss:.4f} > 3 * EMA ({loss_ema:.4f})."
+                )
+            loss_ema = accum_loss if loss_ema is None else (0.95 * loss_ema + 0.05 * accum_loss)
+
+            if amp_enabled:
+                scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), args.grad_clip)
+            if amp_enabled:
+                scaler.step(optimizer)
+                scaler.update()
+            else:
+                optimizer.step()
+
+            completed_steps = step_idx + 1
+            tokens_seen += tokens_per_step
+            last_train_loss = accum_loss
+            dt_ms = (time.perf_counter() - step_t0) * 1000.0
+            tok_per_sec = float(tokens_per_step) / max(dt_ms / 1000.0, 1e-9)
+            peak_vram_mb = (
+                torch.cuda.max_memory_allocated(ctx.device) / (1024**2)
+                if ctx.device.type == "cuda"
+                else 0.0
+            )
+
+            should_eval = (
+                (completed_steps % args.eval_interval == 0)
+                or (completed_steps == args.max_steps)
+            )
+            should_save = (
+                (completed_steps % args.save_interval == 0)
+                or (completed_steps == args.max_steps)
+            )
+            milestone_hit = (
+                args.milestone_tokens > 0
+                and not milestone_saved
+                and tokens_seen >= args.milestone_tokens
+            )
+
+            if should_eval or milestone_hit:
+                val_loss, _, _ = evaluate_split(
+                    model,
+                    val_bin,
+                    batch_size=args.batch_size,
+                    block_size=config.block_size,
+                    max_batches=args.eval_iters,
+                    device=ctx.device,
+                    use_amp=amp_enabled,
+                    ctx=ctx,
+                )
+                last_val_loss = val_loss
+                val_ppl = compute_ppl(val_loss)
+            else:
+                val_ppl = float("nan")
+
+            if ctx.is_master:
+                if should_eval or (completed_steps % args.log_interval == 0):
+                    val_str = f"{last_val_loss:.4f}" if math.isfinite(last_val_loss) else "n/a"
+                    print(
+                        f"step {completed_steps}/{args.max_steps} | tokens={tokens_seen:,} | "
+                        f"train_loss={last_train_loss:.4f} | val_loss={val_str} | "
+                        f"lr={current_lr:.6g} | {tok_per_sec:,.0f} tok/s"
+                    )
+                    _append_metrics_csv(
+                        csv_path,
+                        {
+                            "run_id": args.run_name,
+                            "model_config": str(args.config),
+                            "n_params": n_params,
+                            "git_commit": git_commit,
+                            "step": completed_steps,
+                            "tokens_seen": tokens_seen,
+                            "train_loss": round(last_train_loss, 6),
+                            "val_loss": round(last_val_loss, 6)
+                            if math.isfinite(last_val_loss)
+                            else "",
+                            "val_ppl": round(val_ppl, 6) if math.isfinite(val_ppl) else "",
+                            "lr": current_lr,
+                            "dt_ms": round(dt_ms, 2),
+                            "tok_per_sec": round(tok_per_sec, 1),
+                            "peak_vram_mb": round(peak_vram_mb, 1),
+                            "hardware": hardware_label,
+                        },
+                    )
+                    if tb_writer is not None:
+                        tb_writer.add_scalar("train/loss", last_train_loss, completed_steps)
+                        tb_writer.add_scalar("train/lr", current_lr, completed_steps)
+                        tb_writer.add_scalar("perf/tokens_per_sec", tok_per_sec, completed_steps)
+                        if should_eval and math.isfinite(last_val_loss):
+                            tb_writer.add_scalar("val/loss", last_val_loss, completed_steps)
+                            tb_writer.add_scalar("val/ppl", val_ppl, completed_steps)
+                    if wandb_run is not None:
+                        wb_payload: dict[str, Any] = {
+                            "train/loss": last_train_loss,
+                            "train/lr": current_lr,
+                            "tokens_seen": tokens_seen,
+                            "perf/tokens_per_sec": tok_per_sec,
+                        }
+                        if should_eval and math.isfinite(last_val_loss):
+                            wb_payload["val/loss"] = last_val_loss
+                            wb_payload["val/ppl"] = val_ppl
+                        wandb_run.log(wb_payload, step=completed_steps)
+
+                ckpt_payload: dict[str, Any] | None = None
+                if should_eval and math.isfinite(last_val_loss) and last_val_loss < best_val_loss:
+                    best_val_loss = last_val_loss
+                    ckpt_payload = _build_checkpoint_payload(
+                        raw_model,
+                        optimizer,
+                        scaler,
+                        completed_steps,
+                        tokens_seen,
+                        last_train_loss,
+                        last_val_loss,
+                        best_val_loss,
+                        args,
+                        git_commit,
+                        data_fingerprint,
+                    )
+                    save_checkpoint_atomic(args.out_dir / "ckpt_best.pt", ckpt_payload)
+                    print(f"[Best] Đã lưu ckpt_best.pt (val_loss={best_val_loss:.4f})")
+
+                if milestone_hit:
+                    if ckpt_payload is None:
+                        ckpt_payload = _build_checkpoint_payload(
+                            raw_model,
+                            optimizer,
+                            scaler,
+                            completed_steps,
+                            tokens_seen,
+                            last_train_loss,
+                            last_val_loss,
+                            best_val_loss,
+                            args,
+                            git_commit,
+                            data_fingerprint,
+                        )
+                    save_checkpoint_atomic(args.out_dir / "ckpt_scaling_snapshot.pt", ckpt_payload)
+                    milestone_saved = True
+                    print(
+                        f"[Milestone] Đã đóng băng ckpt_scaling_snapshot.pt tại tokens_seen={tokens_seen:,}"
+                    )
+
+                if should_save:
+                    if ckpt_payload is None:
+                        ckpt_payload = _build_checkpoint_payload(
+                            raw_model,
+                            optimizer,
+                            scaler,
+                            completed_steps,
+                            tokens_seen,
+                            last_train_loss,
+                            last_val_loss,
+                            best_val_loss,
+                            args,
+                            git_commit,
+                            data_fingerprint,
+                        )
+                    save_checkpoint_atomic(args.out_dir / "ckpt_latest.pt", ckpt_payload)
+
+            wall_elapsed_hours = (time.monotonic() - start_wall) / 3600.0
+            local_stop = 0
+            if ctx.is_master:
+                if stop_flag.stop_requested:
+                    local_stop = 1
+                    stopped_early_reason = f"signal:{stop_flag.signal_name}"
+                elif args.max_wall_hours > 0 and wall_elapsed_hours >= args.max_wall_hours:
+                    local_stop = 1
+                    stopped_early_reason = f"max_wall_hours:{args.max_wall_hours}"
+
+            if ctx.is_distributed:
+                stop_dev = ctx.device if ctx.device.type == "cuda" else torch.device("cpu")
+                stop_tensor = torch.tensor([local_stop], dtype=torch.int64, device=stop_dev)
+                dist.broadcast(stop_tensor, src=0)
+                local_stop = int(stop_tensor.item())
+
+            if local_stop == 1:
+                if ctx.is_master:
+                    print(f"[WallGuard] Dừng an toàn ({stopped_early_reason}) và lưu ckpt_latest.pt...")
+                    payload = _build_checkpoint_payload(
+                        raw_model,
+                        optimizer,
+                        scaler,
+                        completed_steps,
+                        tokens_seen,
+                        last_train_loss,
+                        last_val_loss,
+                        best_val_loss,
+                        args,
+                        git_commit,
+                        data_fingerprint,
+                    )
+                    save_checkpoint_atomic(args.out_dir / "ckpt_latest.pt", payload)
+                    _sync_artifacts_to_hf(
+                        [args.out_dir / "ckpt_latest.pt", args.out_dir / "ckpt_best.pt", csv_path],
+                        args.hf_repo_id,
+                        args.hf_path_prefix or args.run_name,
+                    )
+                break
+
+        test_summary: dict[str, Any] = {}
+        if test_bin is not None and not args.no_eval_test and stopped_early_reason is None:
+            if ctx.is_distributed:
+                dist.barrier()
+            best_ckpt_path = args.out_dir / "ckpt_best.pt"
+            if best_ckpt_path.is_file():
+                best_ckpt = torch.load(best_ckpt_path, map_location="cpu", weights_only=False)
+                raw_model.load_state_dict(strip_state_dict_prefixes(best_ckpt["model_state_dict"]))
+            test_avg_nll, test_total_nats, test_tokens = evaluate_split(
+                model,
+                test_bin,
+                batch_size=args.batch_size,
+                block_size=config.block_size,
+                max_batches=0,
+                device=ctx.device,
+                use_amp=amp_enabled,
+                ctx=ctx,
+            )
+            test_ppl = compute_ppl(test_avg_nll)
+            if ctx.is_master:
+                total_chars, char_note = count_test_chars(test_bin, args.data_dir)
+                test_bpc = compute_bpc(test_total_nats, total_chars)
+                test_summary = {
+                    "test_loss": test_avg_nll,
+                    "test_ppl": test_ppl,
+                    "test_bpc": test_bpc,
+                    "test_tokens": test_tokens,
+                    "test_total_chars": total_chars,
+                    "char_note": char_note,
+                }
+                print(
+                    f"[Test] loss={test_avg_nll:.4f} | ppl={test_ppl:.4f} | "
+                    f"bpc={test_bpc:.4f} | ({char_note})"
+                )
+
+        if ctx.is_master:
+            _sync_artifacts_to_hf(
+                [
+                    args.out_dir / "ckpt_best.pt",
+                    args.out_dir / "ckpt_latest.pt",
+                    args.out_dir / "ckpt_scaling_snapshot.pt",
+                    csv_path,
+                ],
+                args.hf_repo_id,
+                args.hf_path_prefix or args.run_name,
+            )
+            summary = {
+                **manifest_data,
+                "completed_steps": completed_steps,
+                "tokens_seen": tokens_seen,
+                "best_val_loss": best_val_loss if math.isfinite(best_val_loss) else None,
+                "last_train_loss": last_train_loss if math.isfinite(last_train_loss) else None,
+                "stopped_early_reason": stopped_early_reason,
+                "test_metrics": test_summary,
+            }
+            manifest_path.write_text(
+                json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+            return summary
+
+        return {
+            "run_id": args.run_name,
+            "completed_steps": completed_steps,
+            "tokens_seen": tokens_seen,
+        }
+    finally:
+        if tb_writer is not None:
+            tb_writer.flush()
+            tb_writer.close()
+        if wandb_run is not None:
+            wandb_run.finish()
+        cleanup_distributed(ctx)
+
+
+if __name__ == "__main__":
+    train()
