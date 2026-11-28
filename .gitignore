@@ -238,4 +238,8 @@ results/
 *.jsonl
 *.parquet
 
+# Chặn log huấn luyện cục bộ
+wandb/
+runs/
+
 .vscode/
