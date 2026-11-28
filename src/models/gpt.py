@@ -472,10 +472,10 @@ class GPT(nn.Module):
 
         loss: torch.Tensor | None = None
         if targets is not None:
-            # Dùng ignore_index=-100 để tương thích trực tiếp với prompt masking trong SFT
+            # Dùng reshape + ignore_index=-100 để hỗ trợ tensor không liên tục và prompt masking SFT
             loss = F.cross_entropy(
-                logits.view(-1, logits.size(-1)),
-                targets.view(-1),
+                logits.reshape(-1, logits.size(-1)),
+                targets.reshape(-1),
                 ignore_index=-100,
             )
 
