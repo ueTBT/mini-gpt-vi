@@ -270,6 +270,88 @@ class TestSFTMaskingAndTraining(unittest.TestCase):
             )
             self.assertEqual(summary2["total_steps"], 6)
 
+    def test_sft_loads_and_trains_member_b_gpt_checkpoint(self) -> None:
+        from src.models.gpt import GPT, GPTConfig
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            tok_path = _build_temp_tokenizer(tmp_path)
+            from src.tokenizer.bpe import load_bpe_tokenizer
+
+            vocab_size = load_bpe_tokenizer(tok_path).get_vocab_size()
+            gpt_cfg = GPTConfig(
+                vocab_size=vocab_size,
+                block_size=128,
+                n_layer=2,
+                n_head=2,
+                n_embd=64,
+                dropout=0.0,
+                bias=False,
+            )
+            b_model = GPT(gpt_cfg)
+            b_ckpt_path = tmp_path / "b_ckpt_best.pt"
+            torch.save(
+                {
+                    "config": gpt_cfg.to_dict(),
+                    "model_state_dict": {f"module.{k}": v for k, v in b_model.state_dict().items()},
+                    "step": 100,
+                },
+                b_ckpt_path,
+            )
+
+            train_jsonl = tmp_path / "sft_train.jsonl"
+            val_jsonl = tmp_path / "sft_val.jsonl"
+            with train_jsonl.open("w", encoding="utf-8") as f:
+                for i in range(8):
+                    f.write(
+                        json.dumps(
+                            {
+                                "instruction": f"Câu hỏi {i}: Thủ đô Việt Nam là gì?",
+                                "input": "",
+                                "output": "Thủ đô của Việt Nam là Hà Nội.",
+                            },
+                            ensure_ascii=False,
+                        )
+                        + "\n"
+                    )
+            with val_jsonl.open("w", encoding="utf-8") as f:
+                f.write(
+                    json.dumps(
+                        {
+                            "instruction": "Vịnh Hạ Long nằm ở tỉnh nào?",
+                            "input": "",
+                            "output": "Vịnh Hạ Long nằm ở tỉnh Quảng Ninh.",
+                        },
+                        ensure_ascii=False,
+                    )
+                    + "\n"
+                )
+
+            out_dir = tmp_path / "sft_b_run"
+            summary = run_sft(
+                SFTTrainConfig(
+                    train_jsonl=train_jsonl,
+                    val_jsonl=val_jsonl,
+                    tokenizer_path=tok_path,
+                    output_dir=out_dir,
+                    checkpoint_path=b_ckpt_path,
+                    block_size=128,
+                    batch_size=4,
+                    epochs=1,
+                    lr=1e-3,
+                    max_steps=2,
+                    seed=42,
+                    use_amp=False,
+                ),
+                device=torch.device("cpu"),
+            )
+            self.assertEqual(summary["total_steps"], 2)
+            saved = torch.load(out_dir / "ckpt_sft_best.pt", map_location="cpu", weights_only=False)
+            self.assertEqual(saved["model_config"]["n_embd"], 64)
+            # Verify Member B's GPT can reload the SFT-tuned checkpoint directly.
+            reloaded = GPT(GPTConfig(**saved["model_config"]))
+            reloaded.load_state_dict(saved["model_state_dict"], strict=True)
+
 
 if __name__ == "__main__":
     unittest.main()

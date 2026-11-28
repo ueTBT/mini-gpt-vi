@@ -7,7 +7,7 @@ checkpoint keys), plus a built-in reference GPT for CPU smoke tests and unit tes
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, fields
 import importlib
 import json
 import math
@@ -139,15 +139,37 @@ def _resolve_callable(import_path: str) -> Callable[..., Any]:
     return obj
 
 
+def _strip_state_dict_prefixes(state_dict: dict[str, Any]) -> dict[str, Any]:
+    """Strip DDP ('module.') and torch.compile ('_orig_mod.') prefixes cleanly."""
+    cleaned: dict[str, Any] = {}
+    for key, value in state_dict.items():
+        new_key = key
+        while new_key.startswith(("module.", "_orig_mod.")):
+            if new_key.startswith("module."):
+                new_key = new_key[len("module.") :]
+            elif new_key.startswith("_orig_mod."):
+                new_key = new_key[len("_orig_mod.") :]
+        cleaned[new_key] = value
+    return cleaned
+
+
 def _extract_state_dict(payload: Any) -> tuple[dict[str, torch.Tensor], dict[str, Any]]:
     if isinstance(payload, dict):
         for key in ("model_state_dict", "model", "state_dict"):
             if key in payload and isinstance(payload[key], dict):
                 cfg = payload.get("model_config") or payload.get("config") or {}
-                return payload[key], cfg if isinstance(cfg, dict) else {}
+                return _strip_state_dict_prefixes(payload[key]), cfg if isinstance(cfg, dict) else {}
         if all(isinstance(v, torch.Tensor) for v in payload.values()):
-            return payload, {}
+            return _strip_state_dict_prefixes(payload), {}
     raise ValueError("Unrecognized checkpoint format; expected state dict or dict with model_state_dict.")
+
+
+def _is_member_b_gpt_checkpoint(state_dict: dict[str, torch.Tensor], ckpt_cfg: dict[str, Any]) -> bool:
+    return (
+        "n_embd" in ckpt_cfg
+        or "norm_style" in ckpt_cfg
+        or any(k.startswith("blocks.0.ln_1.") or k.startswith("blocks.0.attn.c_attn.") for k in state_dict)
+    )
 
 
 def load_sft_model(
@@ -161,7 +183,7 @@ def load_sft_model(
     ref_d_model: int = 128,
     ref_dropout: float = 0.0,
 ) -> tuple[nn.Module, dict[str, Any]]:
-    """Load either Member B's model/checkpoint or a ReferenceMiniGPT for smoke testing."""
+    """Load Member B's GPT checkpoint/module or fall back to ReferenceMiniGPT."""
     if model_import is not None:
         factory = _resolve_callable(model_import)
         if checkpoint_path is not None:
@@ -174,6 +196,18 @@ def load_sft_model(
     if checkpoint_path is not None:
         payload = torch.load(checkpoint_path, map_location=device, weights_only=False)
         state_dict, ckpt_cfg = _extract_state_dict(payload)
+        if _is_member_b_gpt_checkpoint(state_dict, ckpt_cfg):
+            from src.models.gpt import GPT, GPTConfig
+
+            valid_keys = {f.name for f in fields(GPTConfig)}
+            filtered_cfg = {k: v for k, v in ckpt_cfg.items() if k in valid_keys}
+            filtered_cfg.setdefault("vocab_size", vocab_size)
+            filtered_cfg.setdefault("block_size", block_size)
+            gpt_cfg = GPTConfig(**filtered_cfg)
+            model = GPT(gpt_cfg).to(device)
+            model.load_state_dict(state_dict, strict=True)
+            return model, gpt_cfg.to_dict()
+
         cfg = ReferenceGPTConfig(
             vocab_size=int(ckpt_cfg.get("vocab_size", vocab_size)),
             block_size=int(ckpt_cfg.get("block_size", block_size)),
