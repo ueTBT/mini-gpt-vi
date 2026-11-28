@@ -223,9 +223,9 @@ __marimo__/
 .streamlit/secrets.toml
 
 # Chặn toàn bộ dữ liệu thô, shard nhị phân và trọng số mô hình
-data/
-checkpoints/
-outputs/
+/data/
+/checkpoints/
+/outputs/
 *.bin
 *.pt
 *.pth
