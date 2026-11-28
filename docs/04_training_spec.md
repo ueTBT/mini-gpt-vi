@@ -1,0 +1,316 @@
+# Đặc tả Kiến trúc, Huấn luyện và Cơ sở Lý thuyết — Mini-GPT Tiếng Việt (Thành viên B)
+
+> **Phạm vi tài liệu:** Đặc tả kỹ thuật của **Thành viên B (Model & Training Lead)** cho kho mã nguồn `ueTBT/mini-gpt-vi`, tuân thủ phân công trong `2.pdf`, `1.pdf`, `3.pdf` và quy tắc bất biến **Zero-Fabrication** (không tự bịa dữ liệu, không tự bịa số đo GPU trước khi thực nghiệm trên Kaggle).
+
+---
+
+## 1. Kiến trúc Mini-GPT Tự Cài đặt & Hợp đồng Giao diện Liên Thành viên
+
+### 1.1. Phân tách phần Tự cài đặt và Thư viện nền tảng
+
+Nhằm đáp ứng yêu cầu chấm điểm kỹ thuật của đồ án (*nêu rõ phần nào nhóm tự cài đặt từ đầu*), toàn bộ kiến trúc mô hình trong [`src/models/gpt.py`](../src/models/gpt.py) được xây dựng **tự cài đặt hoàn toàn** chỉ dựa trên các tầng nguyên thủy của PyTorch (`nn.Embedding`, `nn.Linear`, `nn.LayerNorm`, `nn.Dropout`, `nn.GELU`, `nn.ModuleList`, `F.softmax`, `F.cross_entropy`), **tuyệt đối không dùng** `nn.Transformer`, `nn.MultiheadAttention`, `F.scaled_dot_product_attention` đóng hộp hay các mô hình nạp sẵn từ `transformers`.
+
+Luồng xử lý của một thực thể `GPT(config)` gồm các khối tự cài đặt sau:
+
+1. **Tầng biểu diễn đầu vào (`wte`, `wpe`, `drop`):**
+   - Token Embedding `wte`: `nn.Embedding(vocab_size, n_embd)` ánh xạ chỉ số token $x \in \{0, \dots, V-1\}^{B \times T}$ sang không gian $\mathbb{R}^{B \times T \times d}$.
+   - Learned Positional Embedding `wpe`: `nn.Embedding(block_size, n_embd)` học vector vị trí $\mathbb{R}^{T \times d}$ cho cửa sổ ngữ cảnh tối đa $T \le 256$.
+   - Cộng hai biểu diễn và đi qua `drop = nn.Dropout(dropout)`.
+2. **Ngăn xếp $L$ khối `TransformerBlock` theo chuẩn Pre-LayerNorm:**
+   - Mỗi khối thực hiện hai nhánh phần dư (residual connections):
+     $$x' = x + \text{CausalSelfAttention}(\text{LN}_1(x)), \qquad y = x' + \text{MLP}(\text{LN}_2(x'))$$
+   - **`CausalSelfAttention`:** Dùng phép chiếu gộp `c_attn: d -> 3d` để tách $Q, K, V$ theo $H$ head (`head_dim = d // H`), tính điểm chú ý tỷ lệ $\frac{QK^\top}{\sqrt{d_{\text{head}}}}$, áp dụng mặt nạ nhân quả tam giác dưới cố định `causal_mask` (buffer đăng ký với `register_buffer`, shape `(1, 1, block_size, block_size)`), gán $-\infty$ tại các vị trí tương lai $j > i$, tính `F.softmax(..., dim=-1)`, `attn_dropout`, nhân với $V$, ghép head và đi qua phép chiếu đầu ra `c_proj: d -> d` + `resid_dropout`. Hỗ trợ tham số `return_attn_weights: bool = False` trả về ma trận trọng số `(B, n_head, T, T)` phục vụ trực quan hóa attention map trong mục *Analysis* của báo cáo ACL.
+   - **`MLP`:** Mạng Feed-Forward hai tầng `c_fc: d -> 4d`, hàm kích hoạt `nn.GELU()`, `c_proj: 4d -> d` và `nn.Dropout(dropout)`.
+3. **Chuẩn hóa cuối, Đầu ra & Weight Tying (`ln_f`, `lm_head`):**
+   - Áp dụng `ln_f = nn.LayerNorm(n_embd, bias=bias)` sau khối Transformer thứ $L$.
+   - Chiếu ra logits từ vựng bằng `lm_head = nn.Linear(n_embd, vocab_size, bias=False)`.
+   - **Weight Tying:** Gắn chung con trỏ bộ nhớ `self.lm_head.weight = self.wte.weight`, giúp giảm $V \cdot d$ tham số dư thừa và đồng bộ không gian biểu diễn token đầu vào/đầu ra.
+4. **Khởi tạo trọng số chuẩn GPT-2 (`_init_weights`):**
+   - Toàn bộ `nn.Linear` và `nn.Embedding` khởi tạo theo $\mathcal{N}(0, 0.02^2)$ (bias bằng $0$ nếu `bias=True`).
+   - Toàn bộ `nn.LayerNorm` khởi tạo `weight = 1.0` (và `bias = 0.0` nếu có).
+   - Các phép chiếu cộng vào nhánh residual (`c_proj` của `CausalSelfAttention` và `MLP`, được đánh dấu `self.c_proj._residual_proj = True`) được thu nhỏ độ lệch chuẩn theo $\sigma_{\text{res}} = \frac{0.02}{\sqrt{2L}}$ nhằm giữ ổn định phương sai tín hiệu qua $2L$ phép cộng residual.
+   - Khi mới khởi tạo ngẫu nhiên với phân phối gần đều trên $V = 16{,}384$ token, giá trị kỳ vọng của hàm mất mát ban đầu là $\mathcal{L}_0 \approx \ln(V) = \ln(16384) \approx 9.704$.
+
+---
+
+### 1.2. Đặc tả API `GPTConfig` và `GPT`
+
+#### `GPTConfig` (`@dataclass`)
+| Trường | Kiểu | Giá trị mặc định | Ràng buộc & Ý nghĩa |
+| :--- | :--- | :--- | :--- |
+| `vocab_size` | `int` | `16384` | $> 0$; khớp bộ BPE Tokenizer của Thành viên A (`16,384` tokens). |
+| `block_size` | `int` | `256` | $> 0$; độ dài ngữ cảnh tối đa (context length) của dự án. |
+| `n_layer` | `int` | `8` | $> 0$; số khối `TransformerBlock` (mặc định bản chính 20M). |
+| `n_head` | `int` | `6` | $> 0$; số attention head mỗi tầng. |
+| `n_embd` | `int` | `384` | $> 0$ và bắt buộc `n_embd % n_head == 0`. |
+| `dropout` | `float` | `0.1` | Nằm trong đoạn `[0.0, 1.0]`. |
+| `bias` | `bool` | `False` | Tắt bias cho `Linear` và `LayerNorm` theo chuẩn hiện đại gọn nhẹ. |
+
+- `GPTConfig.from_yaml(path: str | Path) -> GPTConfig`: Đọc file YAML phẳng hoặc lồng dưới khóa `model:`, tự động lọc bỏ các khóa metadata (`model_name`, `scaling_point`, `is_main_model`, `description`) trước khi khởi tạo.
+- `cfg.to_dict() -> dict[str, Any]`: Xuất dictionary thuần để nhúng vào checkpoint và log thí nghiệm.
+
+#### Các phương thức chính của `GPT(nn.Module)`
+1. **`forward(idx, targets=None, return_attn_weights=False)`**
+   - **Đầu vào:** `idx` kiểu `torch.LongTensor` shape `(B, T)` với $1 \le T \le \text{block\_size}$; `targets` tùy chọn cùng shape `(B, T)`.
+   - **Tính Loss & Hợp đồng SFT với Thành viên A:** Khi `targets is not None`, hàm tính:
+     ```python
+     loss = F.cross_entropy(
+         logits.view(-1, logits.size(-1)),
+         targets.view(-1),
+         ignore_index=-100,
+     )
+     ```
+     Nhờ `ignore_index=-100`, module [`src/train/sft.py`](../src/train/sft.py) của Thành viên A có thể gán nhãn `-100` cho toàn bộ chuỗi prompt `<|user|>...<|assistant|>` và chỉ tính gradient trên phần câu trả lời mà không cần sửa `src/models/gpt.py`.
+   - **Đầu ra:** Trả về `(logits, loss)` (với `logits` shape `(B, T, vocab_size)`, `loss` là scalar tensor hoặc `None` nếu `targets is None`). Nếu `return_attn_weights=True`, trả về `(logits, loss, attn_weights_list)` với `attn_weights_list` gồm `n_layer` tensor shape `(B, n_head, T, T)`.
+
+2. **`count_parameters(non_embedding: bool = False) -> int`**
+   - Duyệt toàn bộ `self.parameters()` và khử trùng lặp qua `param.data_ptr()` để đảm bảo nhóm trọng số chia sẻ (`wte.weight` và `lm_head.weight`) **chỉ được đếm đúng 1 lần**.
+   - Nếu `non_embedding=True`, trừ đi `self.wpe.weight.numel()` theo quy ước của nanoGPT (giữ lại `wte` vì ma trận này đồng thời là lớp chiếu `lm_head`).
+
+3. **`generate(idx, max_new_tokens, temperature=1.0, top_k=None, top_p=None, eos_token_id=None)`**
+   - Được gắn `@torch.no_grad()`, tự động lưu trạng thái `self.training`, chuyển sang `eval()` trong lúc sinh và khôi phục lại trạng thái ban đầu trong khối `finally`.
+   - Cắt ngữ cảnh đầu vào về tối đa `block_size` token gần nhất ở mỗi bước tự hồi quy.
+   - Hỗ trợ đầy đủ các chiến lược suy luận cho Lưới Sampling Tuần 5 và Demo Gradio Tuần 6:
+     - **Greedy decoding** khi `temperature <= 0.0` (chọn `argmax`, không chia cho $0$).
+     - **Temperature scaling** chia logits cho `temperature`.
+     - **Top-$k$ sampling** giữ `min(top_k, V)` token có logit cao nhất.
+     - **Nucleus Top-$p$ sampling** (Holtzman et al., 2020) cho $p \in (0.0, 1.0]$ (bỏ qua lọc khi `top_p == 1.0` và luôn giữ tối thiểu token có xác suất cao nhất).
+     - **Dừng sớm (`eos_token_id`):** Theo dõi từng mẫu trong batch và thoát vòng lặp khi mọi chuỗi đều sinh ra token kết thúc.
+
+---
+
+### 1.3. Hợp đồng Checkpoint (Unwrapped DDP) cho Thành viên A và C
+
+Khi huấn luyện đa GPU trên Kaggle `T4 x2` bằng `DistributedDataParallel` (hoặc biên dịch bằng `torch.compile`), các khóa trong `state_dict()` có thể mang tiền tố `module.` hoặc `_orig_mod.`. Pipeline `src/train/train_lm.py` **bắt buộc phải gỡ sạch vỏ bọc** (`raw_model = model.module if hasattr(model, "module") else model`, và xử lý `_orig_mod` nếu có) trước khi ghi đĩa, sao cho Thành viên A và Thành viên C nạp trực tiếp được trên cả CPU lẫn 1 GPU mà không cần xử lý chuỗi khóa.
+
+Cấu trúc dictionary chuẩn cho `ckpt_latest.pt` và `ckpt_best.pt`:
+
+```python
+checkpoint = {
+    "config": config.to_dict(),            # dict các siêu tham số GPTConfig
+    "model_state_dict": raw_model.state_dict(),  # KHÔNG chứa tiền tố 'module.' hay '_orig_mod.'
+    "optimizer_state_dict": optimizer.state_dict(),
+    "scheduler_state_dict": scheduler_state,
+    "scaler_state_dict": scaler.state_dict() if scaler is not None else None,
+    "step": global_step,                   # số optimizer step đã cập nhật
+    "tokens_seen": tokens_seen,            # tổng số token đã huấn luyện (dùng cho Scaling Law)
+    "train_loss": float(train_loss),
+    "val_loss": float(val_loss),
+    "git_commit": git_commit_short_sha,    # đối chiếu với docs/06_experiment_log.csv
+}
+```
+
+**Mẫu code nạp chuẩn cho Thành viên A (`sft.py`) và Thành viên C (`ppl.py`):**
+
+```python
+import torch
+from src.models.gpt import GPT, GPTConfig
+
+ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+cfg = GPTConfig(**ckpt["config"])
+model = GPT(cfg)
+model.load_state_dict(ckpt["model_state_dict"])
+model.eval()
+```
+
+### 1.4. Hợp đồng Đánh giá & Prompt Cố định với Thành viên C
+
+1. **Tính công bằng dữ liệu & tokenizer:** Cả `n-gram` LM, `LSTM` LM (Thành viên C) và `Mini-GPT` (Thành viên B) bắt buộc đọc chung duy nhất bộ dữ liệu `mini-gpt-vi-data` (`train.bin`, `val.bin`, `test.bin`, `tokenizer.json` vocab $16{,}384$) do Thành viên A đóng băng trên Kaggle Dataset.
+2. **Đơn vị hàm mất mát & Metric chuẩn (`src/eval/metrics.py`):**
+   - `GPT.forward` trả về `val_loss` là Negative Log-Likelihood (NLL) trung bình theo **logarit tự nhiên (cơ số $e$, đơn vị nats/token)**.
+   - Thành viên C truyền trực tiếp giá trị này vào `compute_ppl(avg_nll)` ($\text{PPL} = \exp(\text{avg\_nll})$) và `compute_bpc(total_nll_nats, total_chars)` ($\text{BPC} = \frac{\text{total\_nll\_nats} / \ln 2}{\text{total\_chars}}$) để luôn báo cáo PPL song song với BPC (loại trừ sai lệch do cách chia token).
+3. **Bộ 50 prompt cố định (`src/eval/eval_prompts.json`):**
+   - Chứa đúng 50 prompt tiếng Việt cố định thuộc 5 nhóm (`id` $1 \dots 50$): `continuation` (1–10), `qa` (11–20), `explanation` (21–30), `writing` (31–40), `summarization_reasoning` (41–50).
+   - Ở Tuần 5, `src/train/sample_grid.py` của B sinh văn bản trên đúng 50 prompt này theo seed cố định và xuất file JSON/CSV để C gọi `evaluate_generated_texts(texts)` thu được `distinct_1`, `distinct_2`, `rep_4` và phục vụ chấm điểm Human Eval.
+
+---
+
+## 2. Bảng 5 Cấu hình Scaling Law (`3M, 6M, 10M, 20M, 27M`)
+
+### 2.1. Công thức Đếm Tham số Lý thuyết
+
+Với kích thước từ điển $V = 16{,}384$, độ dài ngữ cảnh $T = 256$, số tầng $L = \text{n\_layer}$, số chiều ẩn $d = \text{n\_embd}$, chế độ tắt bias (`bias = False`) và **Weight Tying** (`lm_head.weight = wte.weight`), tổng số tham số duy nhất $N_{\text{total}}$ được tính chính xác như sau:
+
+- **Token Embedding (`wte`) kiêm `lm_head`:** $N_{\text{wte}} = V \cdot d$
+- **Positional Embedding (`wpe`):** $N_{\text{wpe}} = T \cdot d$
+- **Mỗi khối `TransformerBlock` (với `bias = False`):**
+  - `ln_1` (`LayerNorm` chỉ có `weight`): $d$
+  - `CausalSelfAttention`: `c_attn` ($d \times 3d = 3d^2$) + `c_proj` ($d \times d = d^2$) $\Rightarrow 4d^2$
+  - `ln_2` (`LayerNorm` chỉ có `weight`): $d$
+  - `MLP`: `c_fc` ($d \times 4d = 4d^2$) + `c_proj` ($4d \times d = 4d^2$) $\Rightarrow 8d^2$
+  - Tổng một khối: $12 d^2 + 2 d$
+- **LayerNorm cuối (`ln_f`):** $d$
+
+Tổng số tham số duy nhất và các biến thể quy ước báo cáo:
+$$N_{\text{total}} = V \cdot d + T \cdot d + L \cdot (12 d^2 + 2 d) + d$$
+$$N_{\text{non-wpe}} = N_{\text{total}} - T \cdot d = V \cdot d + L \cdot (12 d^2 + 2 d) + d$$
+$$N_{\text{backbone}} = L \cdot (12 d^2 + 2 d) + d$$
+
+### 2.2. Bảng Thông số Kỹ thuật và Trạng thái Benchmark Phần cứng
+
+Toàn bộ số đếm tham số dưới đây đã được kiểm chứng khớp chính xác từng đơn vị với `GPT.count_parameters()` từ [`src/models/gpt.py`](../src/models/gpt.py). Các cột đo hiệu năng GPU T4 **chưa được điền** theo chính sách **Zero-Fabrication** cho tới khi chạy cell `SYNTHETIC_SPEED_BENCHMARK` của [`notebooks/kaggle_runner.ipynb`](../notebooks/kaggle_runner.ipynb) trên GPU T4 thực tế.
+
+| Mốc | File YAML | $L$ | $H$ | $d$ | $d_{\text{head}}$ | Tham số Backbone ($L$ blocks + `ln_f`) | Tham số Non-WPE (`count_parameters(True)`) | Tổng tham số duy nhất $N_{\text{total}}$ | Tokens/giây (T4 FP16) | Peak VRAM (MB) | Dự toán thời gian 1 epoch |
+| :--- | :--- | :---: | :---: | :---: | :---: | ---: | ---: | ---: | :--- | :--- | :--- |
+| **3M** | `configs/gpt_3m.yaml` | 4 | 4 | 128 | 32 | 787,584 | 2,884,736 | **2,917,504** | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` |
+| **6M** | `configs/gpt_6m.yaml` | 6 | 6 | 192 | 32 | 2,656,704 | 5,802,432 | **5,851,584** | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` |
+| **10M** | `configs/gpt_10m.yaml` | 8 | 8 | 256 | 32 | 6,295,808 | 10,490,112 | **10,555,648** | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` |
+| **20M (Chính)** | `configs/gpt_20m.yaml` | 8 | 6 | 384 | 64 | 14,162,304 | 20,453,760 | **20,552,064** | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` |
+| **27M** | `configs/gpt_27m.yaml` | 12 | 6 | 384 | 64 | 21,243,264 | 27,534,720 | **27,633,024** | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` |
+
+> **Quy chuẩn thực nghiệm Scaling Law (Tuần 4):** Khi khớp hàm $L(N) = a \cdot N^{-\alpha} + c$ trong `src/analysis/scaling_fit.py` của Thành viên C, cả 5 mô hình (`3M..27M`) bắt buộc phải huấn luyện cùng một tổng ngân sách token (`tokens_seen` bằng nhau) trên cùng tập `train.bin` / `val.bin` và đánh giá `test_loss` trên cùng tập `test.bin`.
+
+---
+
+## 3. Đặc tả Cấu hình Pre-training (Tuần 2–4)
+
+### 3.1. Cổng Dữ liệu & Nạp Token bằng `np.memmap`
+
+- Nguồn dữ liệu bắt buộc tại `/kaggle/input/mini-gpt-vi-data/` do Thành viên A cung cấp: `train.bin`, `val.bin`, `test.bin` (mã hóa kiểu `np.uint16`, 2 bytes/token) và `tokenizer.json` ($V = 16{,}384$).
+- Pipeline `src/train/train_lm.py` đọc file `.bin` bằng `np.memmap(..., dtype=np.uint16, mode="r")` để truy cập lát cắt ngẫu nhiên dài $T + 1 = 257$ token (`x = seq[:-1]`, `y = seq[1:]`) với mức tiêu thụ RAM gần bằng $0$.
+- Nếu thiếu bất kỳ file nào trong 4 file trên, `train_lm.py` ném `FileNotFoundError` ngay lập tức (không bao giờ tự sinh file giả).
+
+### 3.2. Độ chính xác hỗn hợp (`torch.amp` FP16 + `GradScaler`)
+
+GPU NVIDIA Tesla T4 (kiến trúc Turing, SM 7.5) tăng tốc mạnh phép nhân ma trận qua **Tensor Core FP16** (không hỗ trợ native `bfloat16` như Ampere). Do đó huấn luyện sử dụng cấu hình chuẩn:
+
+- Forward & loss chạy trong ngữ cảnh `torch.amp.autocast("cuda", dtype=torch.float16)`.
+- Sử dụng `GradScaler` để tránh underflow gradient trong miền FP16:
+  1. Nhân loss theo tỷ lệ tích lũy gradient: `scaler.scale(loss / grad_accum_steps).backward()`.
+  2. Sau khi tích lũy đủ `grad_accum_steps` micro-batch, gọi `scaler.unscale_(optimizer)` rồi cắt chuẩn gradient `torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)`.
+  3. Gọi `scaler.step(optimizer)` và `scaler.update()`, sau đó `optimizer.zero_grad(set_to_none=True)`.
+
+### 3.3. Bộ tối ưu `AdamW`, Lịch trình Learning Rate & Gradient Accumulation
+
+- **Optimizer `AdamW`:**
+  - $\beta_1 = 0.9$, $\beta_2 = 0.95$, $\epsilon = 10^{-8}$.
+  - **Weight Decay có chọn lọc (`weight_decay = 0.1`):** Chỉ áp dụng cho các tham số $\ge 2\text{D}$ (ma trận trọng số `Linear` và `Embedding`); đặt `weight_decay = 0.0` cho các tham số 1D (`LayerNorm.weight`, bias nếu bật).
+- **Lịch trình Learning Rate (Linear Warmup + Cosine Decay):**
+  - **Linear Warmup:** Tăng tuyến tính từ $\approx 0$ lên $\eta_{\max}$ trong $W$ bước đầu (khoảng $2\%\text{--}5\%$ tổng số optimizer step, tối thiểu 100–200 bước) để ổn định thống kê bậc 2 của AdamW khi khởi tạo.
+  - **Cosine Decay:** Giảm mịn theo nửa chu kỳ cosin từ $\eta_{\max}$ xuống $\eta_{\min} = 0.1\,\eta_{\max}$ tại `max_steps`:
+    $$\eta(t) = \eta_{\min} + \frac{1}{2}(\eta_{\max} - \eta_{\min})\left(1 + \cos\!\left(\pi \frac{t - W}{T_{\max} - W}\right)\right)$$
+  - Learning rate tối ưu (ví dụ khảo sát $\eta_{\max} \in \{3\times 10^{-4}, 6\times 10^{-4}, 1\times 10^{-3}\}$) sẽ được kiểm chứng và chốt trên chạy thử nghiệm `GPT-3M` ở Tuần 2.
+- **Gradient Accumulation (~65k tokens / optimizer step):**
+  - Với `block_size = 256`, kích thước batch hiệu dụng mục tiêu là:
+    $$\text{Tokens/step} = B_{\text{micro}} \times T \times K_{\text{accum}} \times N_{\text{GPU}} \approx 65{,}536\text{ tokens} \quad (= 256 \times 256)$$
+  - Cấu hình tham chiếu:
+    - **1 GPU T4:** `batch_size = 32`, `grad_accum_steps = 8` $\Rightarrow 32 \times 256 \times 8 = 65{,}536$ tokens/step.
+    - **2 GPU T4 x2 (DDP):** `batch_size = 32`, `grad_accum_steps = 4`, `world_size = 2` $\Rightarrow 32 \times 256 \times 4 \times 2 = 65{,}536$ tokens/step.
+
+### 3.4. Huấn luyện Đa GPU (`T4 x2` DDP) qua `torchrun`
+
+- Khởi chạy trên Kaggle `T4 x2` bằng:
+  ```bash
+  torchrun --standalone --nproc_per_node=2 -m src.train.train_lm \
+      --config configs/gpt_20m.yaml \
+      --data_dir /kaggle/input/mini-gpt-vi-data \
+      --out_dir /kaggle/working/checkpoints/gpt_20m_main \
+      --log_dir /kaggle/working/outputs/logs/gpt_20m_main \
+      --batch_size 32 --grad_accum_steps 4 --max_steps 20000 --lr 6e-4 --amp
+  ```
+- Khởi tạo nhóm tiến trình backend `nccl`, gán thiết bị theo `LOCAL_RANK`, bọc mô hình bằng `DistributedDataParallel(model, device_ids=[local_rank])`.
+- Dùng `with model.no_sync():` cho $K_{\text{accum}} - 1$ micro-step đầu tiên và chỉ đồng bộ All-Reduce ở micro-step cuối cùng của mỗi optimizer step, giảm đáng kể nghẽn giao tiếp PCIe giữa 2 GPU T4.
+- Trong pha validation, các rank tính tổng loss cục bộ rồi gộp bằng `dist.all_reduce` để báo cáo `val_loss` chính xác trên toàn tập kiểm định; chỉ `rank == 0` ghi checkpoint, log CSV/TensorBoard/W&B và đồng bộ Hugging Face Hub.
+
+### 3.5. Quản lý Bộ nhớ `/kaggle/working/` (< 20 GB), Lưu/Resume & Logging
+
+1. **Giới hạn 20 GB ổ đĩa Kaggle:**
+   - Tuyệt đối không lưu checkpoint theo từng mốc `ckpt_step_XXXX.pt` tràn ổ đĩa trong lúc chạy ngầm 12 giờ.
+   - Chỉ duy trì tối đa **2 tệp** cho mỗi run:
+     - `ckpt_latest.pt`: Ghi đè **nguyên tử** (ghi vào `ckpt_latest.pt.tmp` trước rồi `os.replace`) để tránh hỏng tệp nếu Kaggle ngắt phiên đột ngột đúng lúc đang ghi.
+     - `ckpt_best.pt`: Chỉ cập nhật khi `val_loss` mới thấp hơn kỷ lục trước đó.
+   - Tùy chọn sao lưu `ckpt_best.pt` và `ckpt_latest.pt` lên Hugging Face Hub bằng `HF_TOKEN` sau mỗi chu kỳ đánh giá (được tích hợp trong `notebooks/kaggle_runner.ipynb`).
+2. **Cơ chế Resume chính xác (`--resume`):**
+   - Khôi phục đồng thời `model_state_dict`, `optimizer_state_dict`, `scheduler_state_dict`, `scaler_state_dict`, `step`, `tokens_seen`, `best_val_loss` và trạng thái RNG (`torch`, `cuda`, `numpy`, `random`) để đồ thị loss tiếp nối liên tục sau giới hạn phiên 12h của Kaggle.
+3. **Ghi nhận Log & Truy vết (`TensorBoard` / `W&B` / `06_experiment_log.csv`):**
+   - Mọi lượt chạy ghi `train_metrics.csv` cục bộ tại `/kaggle/working/outputs/` và event files cho **TensorBoard** (`SummaryWriter`) + tùy chọn **Weights & Biases** (`WANDB_API_KEY` trong Kaggle Secrets) để chia sẻ minh bạch cho giảng viên.
+   - Các cột chuẩn đối chiếu vào bảng tổng hợp `06_experiment_log.csv` của Thành viên C: `run_id`, `model_config`, `n_params`, `git_commit`, `step`, `tokens_seen`, `train_loss`, `val_loss`, `val_ppl`, `lr`, `hardware`, `notes`.
+
+---
+
+## 4. Tóm tắt Học thuật Hai Bài báo Nền tảng (Tuần 1)
+
+### 4.1. Bài báo 1: Vaswani et al. (2017) — *Attention Is All You Need*
+
+**Thông tin thư mục:** Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N. Gomez, Łukasz Kaiser, và Illia Polosukhin (2017). *Attention Is All You Need*. Advances in Neural Information Processing Systems 30 (NeurIPS 2017), trang 5998–6008.
+
+#### Bối cảnh và Động lực
+Trước năm 2017, các mô hình xử lý chuỗi dẫn đầu trong dịch máy và mô hình hóa ngôn ngữ đều dựa vào mạng hồi quy (RNN, LSTM, GRU) hoặc mạng tích chập (ConvS2S, ByteNet). Nhược điểm cố hữu của RNN/LSTM là tính tuần tự theo bước thời gian: trạng thái ẩn $h_t$ phụ thuộc trực tiếp vào $h_{t-1}$, ngăn cản việc song song hóa tính toán trong mỗi mẫu huấn luyện và khiến đường đi thông tin giữa hai vị trí cách nhau $n$ token có độ dài $\mathcal{O}(n)$, làm suy giảm khả năng nắm bắt phụ thuộc xa (long-range dependencies). Vaswani et al. (2017) đề xuất kiến trúc **Transformer**, loại bỏ hoàn toàn cấu trúc hồi quy và tích chập, chỉ dựa vào cơ chế tự chú ý (**Self-Attention**) để kết nối trực tiếp mọi cặp vị trí trong chuỗi với độ dài đường đi hằng số $\mathcal{O}(1)$ và khả năng song song hóa tối đa trên GPU.
+
+#### Kiến trúc và Cơ chế Cốt lõi
+1. **Encoder–Decoder nguyên bản & Biểu diễn vị trí (Positional Encoding):**
+   Transformer gốc gồm nhánh Encoder ($N=6$ tầng) và nhánh Decoder ($N=6$ tầng). Vì Self-Attention có tính bất biến hoán vị (permutation-equivariant), mô hình phải bổ sung thông tin thứ tự token qua vector mã hóa vị trí cộng trực tiếp vào token embedding:
+   $$PE_{(pos, 2i)} = \sin\!\left(\frac{pos}{10000^{2i/d_{\text{model}}}}\right), \qquad PE_{(pos, 2i+1)} = \cos\!\left(\frac{pos}{10000^{2i/d_{\text{model}}}}\right)$$
+   Nhóm tác giả cũng thử nghiệm **Learned Positional Embeddings** và quan sát được kết quả tương đương khi độ dài chuỗi cố định trong ngưỡng huấn luyện.
+2. **Scaled Dot-Product Attention:**
+   Với truy vấn $Q$, khóa $K$ (chiều $d_k$) và giá trị $V$ (chiều $d_v$), đầu ra được tính bởi:
+   $$\text{Attention}(Q, K, V) = \text{softmax}\!\left(\frac{QK^\top}{\sqrt{d_k}}\right)V$$
+   Hệ số chia $\frac{1}{\sqrt{d_k}}$ đóng vai trò thiết yếu về mặt toán học: nếu các thành phần của $q, k$ độc lập có trung bình $0$ và phương sai $1$, tích vô hướng $q \cdot k$ có phương sai bằng $d_k$. Khi $d_k$ lớn, độ lớn logit tăng khiến hàm softmax rơi vào vùng bão hòa với gradient cực nhỏ; phép chia cho $\sqrt{d_k}$ đưa phương sai về $1$.
+3. **Multi-Head Attention:**
+   Thay vì thực hiện một phép chú ý duy nhất trên toàn bộ $d_{\text{model}}$ chiều, mô hình chiếu tuyến tính $Q, K, V$ sang $h$ không gian con chiều $d_k = d_v = d_{\text{model}} / h$, tính attention song song rồi ghép lại:
+   $$\text{MultiHead}(Q, K, V) = \text{Concat}(\text{head}_1, \dots, \text{head}_h)W^O, \qquad \text{head}_i = \text{Attention}(QW_i^Q, KW_i^K, VW_i^V)$$
+   Cơ chế này cho phép mô hình đồng thời chú ý tới thông tin ở các không gian biểu diễn và khoảng cách ngữ nghĩa/cú pháp khác nhau.
+4. **Causal (Masked) Self-Attention trong Decoder:**
+   Để bảo toàn tính chất tự hồi quy khi dự đoán token tiếp theo, tầng self-attention trong Decoder chèn mặt nạ tam giác trên gán giá trị $-\infty$ trước bước `softmax` đối với mọi kết nối tới các vị trí tương lai ($j > i$), chặn triệt để rò rỉ thông tin tương lai.
+5. **Mạng Feed-Forward theo từng vị trí, Kết nối phần dư & LayerNorm:**
+   Mỗi tầng chứa mạng FFN hai lớp $\text{FFN}(x) = \max(0, xW_1 + b_1)W_2 + b_2$ (chiều trung gian $d_{ff} = 4 d_{\text{model}}$), bọc trong kết nối phần dư và chuẩn hóa lớp theo dạng Post-LayerNorm: $\text{LayerNorm}(x + \text{Sublayer}(x))$.
+
+#### Kết quả Nổi bật & Liên hệ trực tiếp tới Mini-GPT Tiếng Việt
+Trên bộ dịch máy WMT 2014 (EN–DE và EN–FR), Transformer đạt điểm BLEU kỷ lục mới ($28.4$ EN–DE, $41.8$ EN–FR) với chi phí huấn luyện FLOPs thấp hơn hàng bậc so với mô hình RNN/CNN tốt nhất thời điểm đó.
+
+Đối với dự án **Mini-GPT Tiếng Việt (`src/models/gpt.py`)**:
+- Mô hình của nhóm kế thừa nhánh **Decoder** với `CausalSelfAttention` dùng mặt nạ tam giác `causal_mask` và `Scaled Dot-Product Attention` chia $\sqrt{d_{\text{head}}}$.
+- Ba tinh chỉnh thực dụng theo tiến hóa hiện đại được áp dụng so với bản 2017 gốc: (i) dùng **Learned Positional Embedding** (`wpe`) cho ngữ cảnh cố định `block_size = 256` thay vì hàm sin/cos; (ii) chuyển từ **Post-LayerNorm** sang **Pre-LayerNorm** để huấn luyện ổn định không cần warmup quá nhạy; và (iii) thay hàm kích hoạt `ReLU` trong `MLP` bằng `GELU`.
+
+```bibtex
+@inproceedings{vaswani2017attention,
+  title     = {Attention Is All You Need},
+  author    = {Vaswani, Ashish and Shazeer, Noam and Parmar, Niki and Uszkoreit, Jakob and Jones, Llion and Gomez, Aidan N. and Kaiser, {\L}ukasz and Polosukhin, Illia},
+  booktitle = {Advances in Neural Information Processing Systems},
+  volume    = {30},
+  pages     = {5998--6008},
+  year      = {2017},
+  publisher = {Curran Associates, Inc.}
+}
+```
+
+---
+
+### 4.2. Bài báo 2: Radford et al. (2019) — *Language Models are Unsupervised Multitask Learners*
+
+**Thông tin thư mục:** Alec Radford, Jeffrey Wu, Rewon Child, David Luan, Dario Amodei, và Ilya Sutskever (2019). *Language Models are Unsupervised Multitask Learners*. OpenAI Technical Report (GPT-2), 2019.
+
+#### Bối cảnh và Động lực
+Các hệ thống NLP truyền thống phụ thuộc mạnh vào dữ liệu gán nhãn thủ công theo từng tác vụ riêng lẻ hoặc mô hình tiền huấn luyện kết hợp tinh chỉnh có giám sát (như GPT-1 hay BERT). Radford et al. (2019) đặt giả thuyết trung tâm rằng một mô hình ngôn ngữ có đủ năng lực biểu diễn, khi được huấn luyện không giám sát trên một tập văn bản đủ lớn và đa dạng, có thể học đồng thời nhiều tác vụ ở dạng **zero-shot** mà không cần cập nhật lại tham số. Về mặt xác suất, bất kỳ tác vụ nào cũng có thể biểu diễn dưới dạng ước lượng phân phối có điều kiện $p(\text{output} \mid \text{input}, \text{task})$, và mục tiêu mô hình hóa ngôn ngữ tự hồi quy chuẩn:
+$$p(x) = \prod_{i=1}^{n} p(s_i \mid s_1, s_2, \dots, s_{i-1})$$
+tự nhiên hội tụ về bộ ước lượng đa nhiệm khi ngữ cảnh mở đầu (prompt) chứa chỉ dẫn ngầm định về tác vụ cần thực hiện.
+
+#### Dữ liệu WebText, Tokenization và Những Thay đổi Kiến trúc GPT-2
+1. **Tập dữ liệu WebText & Byte-level BPE:**
+   Tác giả thu thập tập dữ liệu **WebText** (~40 GB văn bản từ hơn 8 triệu tài liệu) bằng cách lọc các liên kết ngoài được cộng đồng Reddit đánh giá tối thiểu 3 karma nhằm đảm bảo chất lượng ngôn ngữ tự nhiên đa miền, đồng thời loại bỏ Wikipedia để tránh chồng lấn tập đánh giá. Bộ tách từ sử dụng **Byte-level Byte Pair Encoding (BPE)** với kích thước từ vựng $50{,}257$, đảm bảo mã hóa được mọi chuỗi Unicode mà không sinh ký tự `<UNK>` (zero-OOV).
+2. **Chuyển từ Post-LayerNorm sang Pre-LayerNorm:**
+   So với GPT-1, GPT-2 chuyển `LayerNorm` vào **đầu vào của mỗi sub-block** (`attn(ln_1(x))`, `mlp(ln_2(x))`) và bổ sung thêm một tầng `LayerNorm` cuối cùng (`ln_f`) sau khối Transformer cuối cùng. Cách bố trí này giữ đường truyền thẳng (identity path) trong nhánh residual luôn thông suốt từ đầu đến cuối mạng, giúp gradient lan truyền ổn định hơn khi tăng số tầng $N$.
+3. **Tỷ lệ Khởi tạo Phần dư $1/\sqrt{2N}$ (Residual Projection Scaling):**
+   Khi cộng dồn $2N$ đầu ra của các sub-layer ($N$ lớp attention và $N$ lớp MLP) vào dòng residual, phương sai tín hiệu có xu hướng tăng tuyến tính theo độ sâu $N$. GPT-2 giải quyết triệt để vấn đề này bằng cách nhân độ lệch chuẩn khởi tạo của các ma trận chiếu đầu ra vào nhánh residual (`c_proj`) với hệ số $\frac{1}{\sqrt{2N}}$ (với $N = \text{n\_layer}$).
+4. **Weight Tying & Mở rộng Quy mô (Scaling):**
+   GPT-2 chia sẻ chung trọng số giữa ma trận Token Embedding đầu vào và lớp chiếu Softmax đầu ra (**Weight Tying**), đồng thời khảo sát nhất quán 4 quy mô tham số (`117M`, `345M`, `762M`, `1.5B`) với cửa sổ ngữ cảnh 1024 token. Kết quả thực nghiệm cho thấy log-perplexity và hiệu năng trên các bộ đọc hiểu, tóm tắt, dịch thuật và hỏi đáp giảm đều đặn theo quy mô tham số và dung lượng dữ liệu, dù mô hình hoàn toàn chưa chạm ngưỡng bão hòa.
+
+#### Đóng góp Thực nghiệm & Liên hệ trực tiếp tới Mini-GPT Tiếng Việt
+GPT-2 đạt kết quả zero-shot dẫn đầu trên 7/8 tập dữ liệu ngôn ngữ chuẩn (LAMBADA, WikiText-2, WikiText-103, Penn Treebank, Children's Book Test, 1BW) và chứng minh tính khả thi của **prompt-based language modeling**.
+
+Đối với dự án **Mini-GPT Tiếng Việt**:
+- **Kiến trúc chuẩn hóa:** [`src/models/gpt.py`](../src/models/gpt.py) cài đặt trung thành cả ba trụ cột kỹ thuật của GPT-2: (1) **Pre-LayerNorm + `ln_f`**, (2) **Residual Projection Scaling** $0.02 / \sqrt{2 L}$ qua cờ `_residual_proj`, và (3) **Weight Tying** (`lm_head.weight = wte.weight`) giúp tiết kiệm hơn $6.29\text{M}$ tham số ở bản chính $d=384, V=16384$.
+- **Thực nghiệm Scaling Law:** Chuỗi 5 cấu hình (`3M, 6M, 10M, 20M, 27M`) phản ánh tinh thần khảo sát quy mô có kiểm soát của GPT-2 trong ngân sách GPU T4 sinh viên.
+- **Đánh giá Prompt-based & SFT:** Bộ 50 prompt đa dạng trong `src/eval/eval_prompts.json` (tiếp nối câu, hỏi đáp, giải thích, viết đoạn văn, tóm tắt/suy luận) kiểm tra trực tiếp năng lực xử lý prompt sau Pre-training, làm nền đối chứng trước và sau bước Instruction-Tuning (`sft.py`) của Thành viên A.
+
+```bibtex
+@article{radford2019language,
+  title   = {Language Models are Unsupervised Multitask Learners},
+  author  = {Radford, Alec and Wu, Jeffrey and Child, Rewon and Luan, David and Amodei, Dario and Sutskever, Ilya},
+  journal = {OpenAI Blog},
+  volume  = {1},
+  number  = {8},
+  pages   = {9},
+  year    = {2019}
+}
+```
