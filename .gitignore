@@ -234,3 +234,5 @@ outputs/
 !requirements.txt
 *.jsonl
 *.parquet
+
+.vscode/
