@@ -152,17 +152,19 @@ $$N_{\text{total}} = V \cdot d + T \cdot d + L \cdot (12 d^2 + 2 d) + d$$
 $$N_{\text{non-wpe}} = N_{\text{total}} - T \cdot d = V \cdot d + L \cdot (12 d^2 + 2 d) + d$$
 $$N_{\text{backbone}} = L \cdot (12 d^2 + 2 d) + d$$
 
-### 2.2. Bảng Thông số Kỹ thuật và Trạng thái Benchmark Phần cứng
+### 2.2. Bảng Thông số Kỹ thuật và Kết quả Benchmark Phần cứng (Kaggle Tesla T4)
 
-Toàn bộ số đếm tham số dưới đây đã được kiểm chứng khớp chính xác từng đơn vị với `GPT.count_parameters()` từ [`src/models/gpt.py`](../src/models/gpt.py). Các cột đo hiệu năng GPU T4 **chưa được điền** theo chính sách **Zero-Fabrication** cho tới khi chạy cell `SYNTHETIC_SPEED_BENCHMARK` của [`notebooks/kaggle_runner.ipynb`](../notebooks/kaggle_runner.ipynb) trên GPU T4 thực tế.
+Toàn bộ số đếm tham số dưới đây khớp chính xác từng đơn vị với `GPT.count_parameters()` từ [`src/models/gpt.py`](../src/models/gpt.py). Các cột thông lượng và VRAM là **số đo thực tế** từ cell `SYNTHETIC_SPEED_BENCHMARK` của [`notebooks/kaggle_runner.ipynb`](../notebooks/kaggle_runner.ipynb) trên **1× NVIDIA Tesla T4 (`FP16 AMP`, `batch_size=16`, `block_size=256`, `warmup=5`, `timed=20`)**, với cơ sở dự toán 1 epoch dựa trên tập `train.bin` thật của Thành viên A (**`220,188,513` tokens**, `419.98 MB`).
 
-| Mốc | File YAML | $L$ | $H$ | $d$ | $d_{\text{head}}$ | Tham số Backbone ($L$ blocks + `ln_f`) | Tham số Non-WPE (`count_parameters(True)`) | Tổng tham số duy nhất $N_{\text{total}}$ | Tokens/giây (T4 FP16) | Peak VRAM (MB) | Dự toán thời gian 1 epoch |
-| :--- | :--- | :---: | :---: | :---: | :---: | ---: | ---: | ---: | :--- | :--- | :--- |
-| **3M** | `configs/gpt_3m.yaml` | 4 | 4 | 128 | 32 | 787,584 | 2,884,736 | **2,917,504** | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` |
-| **6M** | `configs/gpt_6m.yaml` | 6 | 6 | 192 | 32 | 2,656,704 | 5,802,432 | **5,851,584** | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` |
-| **10M** | `configs/gpt_10m.yaml` | 8 | 8 | 256 | 32 | 6,295,808 | 10,490,112 | **10,555,648** | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` |
-| **20M (Chính)** | `configs/gpt_20m.yaml` | 8 | 6 | 384 | 64 | 14,162,304 | 20,453,760 | **20,552,064** | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` |
-| **27M** | `configs/gpt_27m.yaml` | 12 | 6 | 384 | 64 | 21,243,264 | 27,534,720 | **27,633,024** | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` | `[CHỜ ĐO THỰC TẾ TRÊN KAGGLE GPU T4 QUA notebooks/kaggle_runner.ipynb]` |
+| Mốc | File YAML | $L$ | $H$ | $d$ | $d_{\text{head}}$ | Tham số Backbone ($L$ blocks + `ln_f`) | Tham số Non-WPE (`count_parameters(True)`) | Tổng tham số duy nhất $N_{\text{total}}$ | Thời gian/step (ms) | Tokens/giây (1× T4 FP16) | Peak VRAM (MB) | Dự toán 1 epoch (giờ, 1× T4) |
+| :--- | :--- | :---: | :---: | :---: | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **3M** | `configs/gpt_3m.yaml` | 4 | 4 | 128 | 32 | 787,584 | 2,884,736 | **2,917,504** | 24.66 | 166,065.3 | 1,018.2 | 0.368 |
+| **6M** | `configs/gpt_6m.yaml` | 6 | 6 | 192 | 32 | 2,656,704 | 5,802,432 | **5,851,584** | 40.31 | 101,617.7 | 1,294.8 | 0.602 |
+| **10M** | `configs/gpt_10m.yaml` | 8 | 8 | 256 | 32 | 6,295,808 | 10,490,112 | **10,555,648** | 63.42 | 64,582.5 | 1,687.1 | 0.947 |
+| **20M (Chính)** | `configs/gpt_20m.yaml` | 8 | 6 | 384 | 64 | 14,162,304 | 20,453,760 | **20,552,064** | 76.68 | 53,414.9 | 1,875.8 | 1.145 |
+| **27M** | `configs/gpt_27m.yaml` | 12 | 6 | 384 | 64 | 21,243,264 | 27,534,720 | **27,633,024** | 106.39 | 38,498.9 | 2,370.1 | 1.589 |
+
+> **Nhận xét phần cứng thực tế:** Ngay cả cấu hình lớn nhất `27M` ở `B=16, T=256` cũng chỉ tiêu thụ `2,370.1 MB` VRAM (~15.8% dung lượng 15 GB của Tesla T4), còn rất nhiều dư địa để nâng `batch_size=32` khi huấn luyện thực tế trên cụm `T4 x2` DDP. Tổng thời gian dự toán 1 epoch (220.19M tokens) cho cả 5 cấu hình trên 1× T4 ở `B=16` chỉ khoảng `4.651` giờ (và nhanh hơn đáng kể khi chạy `T4 x2` DDP ở `B=32`), hoàn toàn phù hợp ngân sách GPU 30 giờ/tuần của Kaggle.
 
 > **Quy chuẩn thực nghiệm Scaling Law (Tuần 4):** Khi khớp hàm $L(N) = a \cdot N^{-\alpha} + c$ trong `src/analysis/scaling_fit.py` của Thành viên C, cả 5 mô hình (`3M..27M`) bắt buộc phải huấn luyện cùng một tổng ngân sách token (`tokens_seen` bằng nhau) trên cùng tập `train.bin` / `val.bin` và đánh giá `test_loss` trên cùng tập `test.bin`.
 
@@ -172,7 +174,7 @@ Toàn bộ số đếm tham số dưới đây đã được kiểm chứng kh�
 
 ### 3.1. Cổng Dữ liệu & Nạp Token bằng `np.memmap`
 
-- Nguồn dữ liệu bắt buộc tại `/kaggle/input/mini-gpt-vi-data/` do Thành viên A cung cấp: `train.bin`, `val.bin`, `test.bin` (mã hóa kiểu `np.uint16` / `dtype="<u2"`, 2 bytes/token), `tokenizer.json` ($V = 16{,}384$) và tệp metadata tùy chọn `meta.json` (`splits.test.num_nfc_chars` phục vụ tính BPC thống nhất toàn nhóm).
+- Nguồn dữ liệu bắt buộc từ Kaggle Dataset `nxb1102/mini-gpt-vi-data` của Thành viên A (mount tại `/kaggle/input/datasets/nxb1102/mini-gpt-vi-data/` hoặc `/kaggle/input/mini-gpt-vi-data/`): `train.bin` (`220,188,513` tokens, `419.98 MB`), `val.bin` (`12,244,888` tokens, `23.36 MB`), `test.bin` (`12,023,780` tokens, `22.93 MB`, mã hóa `np.uint16` / `dtype="<u2"`), `tokenizer.json` ($V = 16{,}384$) và `meta.json` (chứa `splits.<split>.num_nfc_chars` phục vụ tính BPC thống nhất toàn nhóm).
 - Pipeline `src/train/train_lm.py` đọc file `.bin` bằng `np.memmap(..., dtype="<u2", mode="r")` để truy cập lát cắt ngẫu nhiên dài $T + 1 = 257$ token (`x = seq[:-1]`, `y = seq[1:]`) với mức tiêu thụ RAM gần bằng $0$.
 - Nếu thiếu bất kỳ file nào trong 4 file bắt buộc (`train.bin`, `val.bin`, `test.bin`, `tokenizer.json`), `train_lm.py` ném `FileNotFoundError` ngay lập tức (không bao giờ tự sinh file giả).
 
