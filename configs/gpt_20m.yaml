@@ -1,0 +1,13 @@
+# Cấu hình Mini-GPT chính (~20M tham số) và mốc Scaling Law 20M
+model_name: gpt-20m
+scaling_point: 20M
+is_main_model: true
+description: Mô hình Mini-GPT chính (~20.55M tham số duy nhất) cho Pre-training, SFT, Sampling Grid, Demo Gradio và mốc Scaling Law 20M.
+
+vocab_size: 16384
+block_size: 256
+n_layer: 8
+n_head: 6
+n_embd: 384
+dropout: 0.1
+bias: false

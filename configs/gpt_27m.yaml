@@ -1,0 +1,13 @@
+# Cấu hình Mini-GPT ~27M tham số (mốc Scaling Law 27M)
+model_name: gpt-27m
+scaling_point: 27M
+is_main_model: false
+description: Cấu hình Mini-GPT (~27.63M tham số duy nhất) cho thực nghiệm Scaling Law.
+
+vocab_size: 16384
+block_size: 256
+n_layer: 12
+n_head: 6
+n_embd: 384
+dropout: 0.1
+bias: false

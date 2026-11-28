@@ -1,0 +1,13 @@
+# Cấu hình Mini-GPT ~3M tham số (mốc Scaling Law 3M)
+model_name: gpt-3m
+scaling_point: 3M
+is_main_model: false
+description: Cấu hình Mini-GPT cỡ nhỏ (~2.92M tham số duy nhất) cho thực nghiệm Scaling Law và kiểm thử nhanh trên Kaggle T4.
+
+vocab_size: 16384
+block_size: 256
+n_layer: 4
+n_head: 4
+n_embd: 128
+dropout: 0.1
+bias: false
