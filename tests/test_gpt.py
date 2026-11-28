@@ -1,0 +1,441 @@
+"""Bộ kiểm thử đơn vị (CPU) cho kiến trúc Mini-GPT trong ``src/models/gpt.py``.
+
+Kiểm chứng toàn diện mặt nạ nhân quả (causal mask & không rò rỉ gradient tương lai),
+loss khởi tạo ``ln(vocab_size)``, khả năng overfit 1 batch nhỏ, weight tying & đếm
+tham số trên 5 cấu hình YAML (3M–27M), hợp đồng SFT ``ignore_index=-100``, và các chế
+độ sinh chuỗi ``generate`` (greedy, temperature, top-k, top-p, eos_token_id).
+"""
+
+from __future__ import annotations
+
+import math
+import sys
+from pathlib import Path
+
+import pytest
+import torch
+import torch.nn.functional as F
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+CONFIGS_DIR = REPO_ROOT / "configs"
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from src.models.gpt import GPT, GPTConfig
+
+
+def _make_tiny_config(**overrides: object) -> GPTConfig:
+    """Tạo cấu hình GPT thu gọn chạy nhanh và tất định trên CPU."""
+    defaults: dict[str, object] = {
+        "vocab_size": 64,
+        "block_size": 16,
+        "n_layer": 2,
+        "n_head": 2,
+        "n_embd": 32,
+        "dropout": 0.0,
+        "bias": False,
+    }
+    defaults.update(overrides)
+    return GPTConfig(**defaults)  # type: ignore[arg-type]
+
+
+def test_causal_mask() -> None:
+    """Kiểm chứng tính nhân quả: bất biến tương lai, gradient=0 ở vị trí > t và causal_mask."""
+    torch.manual_seed(42)
+    config = _make_tiny_config(dropout=0.1)
+    model = GPT(config)
+    model.eval()
+
+    batch_size, seq_len, split_t = 2, 16, 7
+    x1 = torch.randint(0, config.vocab_size, (batch_size, seq_len))
+    x2 = x1.clone()
+    x2[:, split_t + 1 :] = (x2[:, split_t + 1 :] + 1) % config.vocab_size
+
+    # 1. Bất biến lan truyền xuôi: thay đổi token ở [t+1..T-1] không đổi logits[:, :t+1, :]
+    with torch.no_grad():
+        logits1, _ = model(x1)
+        logits2, _ = model(x2)
+
+    assert torch.allclose(
+        logits1[:, : split_t + 1, :],
+        logits2[:, : split_t + 1, :],
+        atol=1e-6,
+        rtol=1e-6,
+    ), "Logits tại các vị trí <= t bị thay đổi bởi token tương lai > t!"
+    assert not torch.allclose(
+        logits1[:, split_t + 1 :, :],
+        logits2[:, split_t + 1 :, :],
+        atol=1e-4,
+    ), "Logits ở các vị trí > t phải khác nhau khi token tương lai thay đổi."
+
+    # 2. Không rò rỉ gradient tương lai: loss tại vị trí t cho gradient = 0 trên embedding > t
+    targets_t = torch.full((batch_size, seq_len), -100, dtype=torch.long)
+    targets_t[:, split_t] = torch.randint(0, config.vocab_size, (batch_size,))
+
+    captured: dict[str, torch.Tensor] = {}
+
+    def _capture_emb_hook(
+        _module: torch.nn.Module,
+        _inputs: tuple[torch.Tensor, ...],
+        output: torch.Tensor,
+    ) -> None:
+        output.retain_grad()
+        captured["emb"] = output
+
+    hook_handle = model.drop.register_forward_hook(_capture_emb_hook)
+    try:
+        model.zero_grad(set_to_none=True)
+        _, loss_t = model(x1, targets=targets_t)
+        assert loss_t is not None
+        loss_t.backward()
+
+        emb_grad = captured["emb"].grad
+        assert emb_grad is not None
+        assert torch.equal(
+            emb_grad[:, split_t + 1 :, :],
+            torch.zeros_like(emb_grad[:, split_t + 1 :, :]),
+        ), "Phát hiện rò rỉ gradient về các vị trí token tương lai > t!"
+        assert emb_grad[:, : split_t + 1, :].abs().sum().item() > 0.0
+    finally:
+        hook_handle.remove()
+
+    with torch.no_grad():
+        _, loss_t_x2 = model(x2, targets=targets_t)
+    assert loss_t_x2 is not None
+    assert torch.allclose(loss_t.detach(), loss_t_x2, atol=1e-6, rtol=1e-6)
+
+    # 3. Kiểm tra buffer causal_mask tam giác dưới và return_attn_weights=True
+    expected_mask = torch.tril(
+        torch.ones(config.block_size, config.block_size)
+    ).view(1, 1, config.block_size, config.block_size)
+    for block in model.blocks:
+        assert torch.equal(block.attn.causal_mask, expected_mask)
+
+    with torch.no_grad():
+        _, _, attn_weights = model(x1, return_attn_weights=True)
+
+    assert isinstance(attn_weights, list)
+    assert len(attn_weights) == config.n_layer
+    upper_tri = torch.triu(torch.ones(seq_len, seq_len, dtype=torch.bool), diagonal=1)
+    for layer_weights in attn_weights:
+        assert layer_weights.shape == (batch_size, config.n_head, seq_len, seq_len)
+        assert torch.equal(
+            layer_weights[:, :, upper_tri],
+            torch.zeros_like(layer_weights[:, :, upper_tri]),
+        ), "Xác suất attention phía trên đường chéo chính phải bằng 0 tuyệt đối!"
+        assert torch.all(layer_weights >= 0.0)
+        assert torch.allclose(
+            layer_weights.sum(dim=-1),
+            torch.ones(batch_size, config.n_head, seq_len),
+            atol=1e-6,
+        )
+
+
+def test_init_loss() -> None:
+    """Kiểm chứng cross-entropy khởi tạo với vocab=16384 nằm quanh ln(16384) (~9.7041)."""
+    torch.manual_seed(42)
+    config = GPTConfig(
+        vocab_size=16384,
+        block_size=32,
+        n_layer=2,
+        n_head=2,
+        n_embd=64,
+        dropout=0.0,
+        bias=False,
+    )
+    model = GPT(config)
+    model.eval()
+
+    idx = torch.randint(0, config.vocab_size, (4, 32))
+    targets = torch.randint(0, config.vocab_size, (4, 32))
+
+    with torch.no_grad():
+        logits, loss = model(idx, targets=targets)
+
+    expected_loss = math.log(16384)
+    assert logits.shape == (4, 32, 16384)
+    assert loss is not None and torch.isfinite(loss)
+    assert abs(loss.item() - expected_loss) < 0.15, (
+        f"Init loss {loss.item():.4f} lệch quá xa ln(16384)={expected_loss:.4f}"
+    )
+
+
+def test_overfit_single_batch() -> None:
+    """Kiểm chứng khả năng học thuộc (overfit) 1 batch nhỏ cố định xuống loss < 0.05."""
+    torch.manual_seed(42)
+    config = _make_tiny_config(vocab_size=64, block_size=16, dropout=0.0)
+    model = GPT(config)
+    model.train()
+
+    idx = torch.randint(0, config.vocab_size, (2, 16))
+    targets = torch.randint(0, config.vocab_size, (2, 16))
+    optimizer = torch.optim.AdamW(model.parameters(), lr=5e-3, weight_decay=0.0)
+
+    initial_loss: float | None = None
+    final_loss = float("inf")
+    for _ in range(150):
+        optimizer.zero_grad(set_to_none=True)
+        _, loss = model(idx, targets=targets)
+        assert loss is not None
+        if initial_loss is None:
+            initial_loss = loss.item()
+        loss.backward()
+        optimizer.step()
+        final_loss = loss.item()
+        if final_loss < 0.02:
+            break
+
+    assert initial_loss is not None
+    assert final_loss < initial_loss
+    assert final_loss < 0.05, f"Model không overfit được batch đơn: loss={final_loss:.4f}"
+
+
+def test_param_count() -> None:
+    """Kiểm chứng Weight Tying và count_parameters() không đếm trùng lm_head.weight."""
+    config = _make_tiny_config(vocab_size=128, block_size=32)
+    model = GPT(config)
+
+    # Weight tying bắt buộc giữa wte và lm_head
+    assert model.lm_head.weight is model.wte.weight
+    assert model.lm_head.weight.data_ptr() == model.wte.weight.data_ptr()
+
+    seen_ptrs: set[int] = set()
+    manual_unique = 0
+    for param in model.parameters():
+        ptr = param.data_ptr()
+        if ptr not in seen_ptrs:
+            seen_ptrs.add(ptr)
+            manual_unique += param.numel()
+
+    total_with_duplicates = sum(
+        p.numel() for _, p in model.named_parameters(remove_duplicate=False)
+    )
+    assert model.count_parameters(non_embedding=False) == manual_unique
+    assert model.count_parameters(non_embedding=False) == (
+        total_with_duplicates - model.lm_head.weight.numel()
+    )
+    assert model.count_parameters(non_embedding=True) == (
+        manual_unique - model.wpe.weight.numel()
+    )
+
+
+@pytest.mark.parametrize(
+    ("yaml_name", "min_params", "max_params", "n_layer", "n_head", "n_embd"),
+    [
+        ("gpt_3m.yaml", 2_850_000, 2_980_000, 4, 4, 128),
+        ("gpt_6m.yaml", 5_800_000, 5_920_000, 6, 6, 192),
+        ("gpt_10m.yaml", 10_500_000, 10_620_000, 8, 8, 256),
+        ("gpt_20m.yaml", 20_500_000, 20_620_000, 8, 6, 384),
+        ("gpt_27m.yaml", 27_580_000, 27_700_000, 12, 6, 384),
+    ],
+)
+def test_param_count_yaml_configs(
+    yaml_name: str,
+    min_params: int,
+    max_params: int,
+    n_layer: int,
+    n_head: int,
+    n_embd: int,
+) -> None:
+    """Kiểm chứng nạp 5 file YAML (3M–27M), khởi tạo GPT và khớp khoảng tham số mục tiêu."""
+    config = GPTConfig.from_yaml(CONFIGS_DIR / yaml_name)
+    assert config.vocab_size == 16384
+    assert config.block_size == 256
+    assert config.n_layer == n_layer
+    assert config.n_head == n_head
+    assert config.n_embd == n_embd
+
+    model = GPT(config)
+    assert model.lm_head.weight is model.wte.weight
+
+    total_params = model.count_parameters(non_embedding=False)
+    non_emb_params = model.count_parameters(non_embedding=True)
+    assert min_params <= total_params <= max_params, (
+        f"{yaml_name}: total_params={total_params:,} ngoài khoảng [{min_params:,}, {max_params:,}]"
+    )
+    assert non_emb_params == total_params - model.wpe.weight.numel()
+
+
+def test_sft_ignore_index() -> None:
+    """Kiểm chứng hợp đồng SFT với Thành viên A: bỏ qua token prompt gán nhãn -100."""
+    torch.manual_seed(42)
+    config = _make_tiny_config(vocab_size=64, block_size=16, dropout=0.0)
+    model = GPT(config)
+    model.eval()
+
+    batch_size, seq_len = 2, 10
+    idx = torch.randint(0, config.vocab_size, (batch_size, seq_len))
+    targets = torch.full((batch_size, seq_len), -100, dtype=torch.long)
+    targets[0, 4:] = torch.randint(0, config.vocab_size, (seq_len - 4,))
+    targets[1, 7:] = torch.randint(0, config.vocab_size, (seq_len - 7,))
+
+    model.zero_grad(set_to_none=True)
+    logits, loss = model(idx, targets=targets)
+    assert loss is not None and torch.isfinite(loss)
+
+    # So khớp loss với phép cắt thủ công chỉ giữ các vị trí != -100
+    flat_logits = logits.view(-1, config.vocab_size)
+    flat_targets = targets.view(-1)
+    valid_mask = flat_targets != -100
+    manual_loss = F.cross_entropy(flat_logits[valid_mask], flat_targets[valid_mask])
+    assert torch.allclose(loss, manual_loss, atol=1e-6, rtol=1e-6)
+
+    # Xác minh gradient trên logits tại vị trí prompt (-100) bằng 0 tuyệt đối
+    logits.retain_grad()
+    loss.backward()
+    assert logits.grad is not None
+    assert torch.equal(
+        logits.grad[targets == -100],
+        torch.zeros_like(logits.grad[targets == -100]),
+    )
+    assert logits.grad[targets != -100].abs().sum().item() > 0.0
+
+    # Một mẫu trong batch toàn -100, mẫu còn lại có answer hợp lệ -> loss vẫn hữu hạn
+    partial_targets = torch.full((batch_size, seq_len), -100, dtype=torch.long)
+    partial_targets[0, 5:] = targets[0, 5:]
+    with torch.no_grad():
+        partial_logits, partial_loss = model(idx, targets=partial_targets)
+    expected_partial = F.cross_entropy(
+        partial_logits[0, 5:, :],
+        partial_targets[0, 5:],
+    )
+    assert partial_loss is not None and torch.isfinite(partial_loss)
+    assert torch.allclose(partial_loss, expected_partial, atol=1e-6, rtol=1e-6)
+
+    # Trường hợp biên toàn bộ batch đều là -100 (chuẩn F.cross_entropy trả về NaN)
+    all_ignored = torch.full((batch_size, seq_len), -100, dtype=torch.long)
+    with torch.no_grad():
+        _, all_ignored_loss = model(idx, targets=all_ignored)
+    assert all_ignored_loss is not None
+    assert torch.isnan(all_ignored_loss)
+
+
+def test_generate_sampling() -> None:
+    """Kiểm chứng generate(): giữ mode train/eval, cắt block_size, greedy, temp, top-k, top-p, eos."""
+    torch.manual_seed(42)
+    config = _make_tiny_config(vocab_size=64, block_size=12, dropout=0.1)
+    model = GPT(config)
+
+    prompt = torch.randint(0, config.vocab_size, (2, 5))
+
+    # 1. Bảo toàn chế độ self.training (train / eval) kể cả max_new_tokens=0
+    model.train()
+    out_zero = model.generate(prompt, max_new_tokens=0)
+    assert model.training is True
+    assert torch.equal(out_zero, prompt)
+    assert out_zero is not prompt
+
+    _ = model.generate(prompt, max_new_tokens=3, temperature=0.0)
+    assert model.training is True
+
+    model.eval()
+    _ = model.generate(prompt, max_new_tokens=3, temperature=0.0)
+    assert model.training is False
+
+    # 2. Tự cắt ngữ cảnh khi T > block_size
+    long_prompt = torch.randint(0, config.vocab_size, (2, config.block_size + 5))
+    out_long = model.generate(long_prompt, max_new_tokens=4, temperature=0.0)
+    assert out_long.shape == (2, config.block_size + 5 + 4)
+    assert torch.equal(out_long[:, : long_prompt.size(1)], long_prompt)
+
+    # 3. Greedy decoding (temperature=0.0): tất định và khớp argmax từng bước
+    greedy_1 = model.generate(prompt, max_new_tokens=5, temperature=0.0)
+    greedy_2 = model.generate(prompt, max_new_tokens=5, temperature=0.0)
+    assert torch.equal(greedy_1, greedy_2)
+    with torch.no_grad():
+        step_logits, _ = model(prompt)
+    expected_first = torch.argmax(step_logits[:, -1, :], dim=-1)
+    assert torch.equal(greedy_1[:, prompt.size(1)], expected_first)
+
+    # 4. Temperature scaling (thấp & cao) cho token hợp lệ trong [0, vocab_size)
+    torch.manual_seed(7)
+    out_low_t = model.generate(prompt, max_new_tokens=4, temperature=0.2)
+    torch.manual_seed(7)
+    out_high_t = model.generate(prompt, max_new_tokens=4, temperature=1.5)
+    for out_t in (out_low_t, out_high_t):
+        assert out_t.shape == (2, prompt.size(1) + 4)
+        assert torch.all((out_t >= 0) & (out_t < config.vocab_size))
+
+    # 5. Top-k chỉ cho phép chọn token thuộc k logit cao nhất
+    single_prompt = prompt[:1]
+    with torch.no_grad():
+        logits_single, _ = model(single_prompt)
+    next_logits = logits_single[0, -1, :]
+    top_k = 5
+    allowed_topk = set(torch.topk(next_logits, k=top_k).indices.tolist())
+
+    torch.manual_seed(123)
+    batch_copies = single_prompt.repeat(24, 1)
+    out_topk = model.generate(
+        batch_copies, max_new_tokens=1, temperature=1.0, top_k=top_k
+    )
+    sampled_topk = out_topk[:, -1].tolist()
+    assert set(sampled_topk).issubset(allowed_topk), (
+        f"Top-k={top_k} sinh ra token ngoài tập ứng viên: {set(sampled_topk) - allowed_topk}"
+    )
+
+    # 6. Top-p=1.0 không lỗi và Top-p=0.8 chỉ chọn trong tập nucleus nhỏ nhất
+    out_p1 = model.generate(single_prompt, max_new_tokens=4, temperature=1.0, top_p=1.0)
+    assert out_p1.shape == (1, single_prompt.size(1) + 4)
+
+    sorted_probs, sorted_indices = torch.sort(
+        F.softmax(next_logits, dim=-1), descending=True
+    )
+    cum_probs = torch.cumsum(sorted_probs, dim=-1)
+    keep_mask = torch.ones_like(cum_probs, dtype=torch.bool)
+    keep_mask[1:] = cum_probs[:-1] <= 0.8
+    allowed_topp = set(sorted_indices[keep_mask].tolist())
+
+    torch.manual_seed(456)
+    out_p08 = model.generate(
+        batch_copies, max_new_tokens=1, temperature=1.0, top_p=0.8
+    )
+    sampled_topp = out_p08[:, -1].tolist()
+    assert set(sampled_topp).issubset(allowed_topp), (
+        f"Top-p=0.8 sinh ra token ngoài nucleus: {set(sampled_topp) - allowed_topp}"
+    )
+
+    # 6b. Kết hợp đồng thời top_k + top_p (đúng cấu hình lưới sampling)
+    out_combined = model.generate(
+        prompt, max_new_tokens=4, temperature=0.8, top_k=8, top_p=0.9
+    )
+    assert out_combined.shape == (2, prompt.size(1) + 4)
+    assert torch.all((out_combined >= 0) & (out_combined < config.vocab_size))
+
+    # 7. Dừng sớm khi sinh ra eos_token_id
+    eos_id = int(expected_first[0].item())
+    out_eos = model.generate(
+        single_prompt, max_new_tokens=10, temperature=0.0, eos_token_id=eos_id
+    )
+    assert out_eos.shape == (1, single_prompt.size(1) + 1)
+    assert int(out_eos[0, -1].item()) == eos_id
+
+
+def test_gpt_config_and_validation(tmp_path: Path) -> None:
+    """Kiểm tra kiểm soát lỗi tham số GPTConfig, nạp YAML lồng khóa và kiểm tra biên."""
+    with pytest.raises(ValueError, match="chia hết"):
+        GPTConfig(n_embd=30, n_head=4)
+
+    with pytest.raises(ValueError, match="dropout"):
+        GPTConfig(dropout=1.5)
+
+    with pytest.raises(FileNotFoundError):
+        GPTConfig.from_yaml(tmp_path / "missing.yaml")
+
+    nested_yaml = tmp_path / "nested.yaml"
+    nested_yaml.write_text(
+        "model_name: custom\nmodel:\n  vocab_size: 100\n  block_size: 16\n"
+        "  n_layer: 2\n  n_head: 2\n  n_embd: 32\n  extra_key: ignored\n",
+        encoding="utf-8",
+    )
+    cfg = GPTConfig.from_yaml(nested_yaml)
+    assert cfg.vocab_size == 100
+    assert cfg.to_dict()["n_embd"] == 32
+
+    model = GPT(cfg)
+    with pytest.raises(ValueError, match="2 chiều"):
+        model(torch.tensor([1, 2, 3]))
+    with pytest.raises(ValueError, match="Độ dài chuỗi"):
+        model(torch.randint(0, 100, (1, cfg.block_size + 1)))
+    with pytest.raises(ValueError, match="top_p"):
+        model.generate(torch.randint(0, 100, (1, 4)), max_new_tokens=1, top_p=0.0)
