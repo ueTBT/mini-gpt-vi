@@ -222,8 +222,8 @@ __marimo__/
 # Streamlit
 .streamlit/secrets.toml
 
-# Chặn toàn bộ dữ liệu thô, shard nhị phân và trọng số mô hình
-data/
+# Chỉ chặn thư mục data ở gốc, không chặn src/data/
+/data/
 checkpoints/
 outputs/
 *.bin
@@ -231,9 +231,6 @@ outputs/
 *.pth
 *.ckpt
 *.txt
+!requirements.txt
 *.jsonl
 *.parquet
-
-# Chặn log huấn luyện cục bộ
-wandb/
-runs/
