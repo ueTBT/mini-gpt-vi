@@ -23,7 +23,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import src.train.train_lm as train_lm_mod
-from src.models.gpt import GPT, GPTConfig
+from src.models.gpt import GPT, GPTConfig, load_gpt_from_checkpoint
 from src.train.train_lm import (
     TRAIN_METRICS_HEADER,
     DistributedContext,
@@ -516,5 +516,52 @@ def test_ddp_non_master_rank_skips_test_eval_on_early_stop(
     assert summary["completed_steps"] == 1
     assert barrier_calls == 0
     assert test_eval_calls == 0
+
+
+def test_ablation_cli_overrides_and_manifest_metrics(tmp_path: Path) -> None:
+    """Kiểm chứng cờ CLI Micro-Ablation và các trường thống kê mở rộng trong run_manifest.json."""
+    data_dir, cfg_path = _create_tiny_dataset_and_config(tmp_path, vocab_size=64, block_size=16)
+    base_params = GPT(GPTConfig.from_yaml(cfg_path)).count_parameters(non_embedding=False)
+
+    out_dir = tmp_path / "abl_out"
+    log_dir = tmp_path / "abl_log"
+    summary = train(
+        [
+            "--config", str(cfg_path),
+            "--data_dir", str(data_dir),
+            "--out_dir", str(out_dir),
+            "--log_dir", str(log_dir),
+            "--run_name", "test_ablation_cli",
+            "--batch_size", "2",
+            "--grad_accum_steps", "1",
+            "--max_steps", "2",
+            "--lr", "6e-4",
+            "--eval_interval", "2",
+            "--eval_iters", "2",
+            "--log_interval", "1",
+            "--save_interval", "2",
+            "--norm_style", "post",
+            "--no_tie_weights",
+            "--no_scale_residual_init",
+            "--max_wall_hours", "0",
+            "--no_tensorboard",
+        ]
+    )
+
+    manifest = json.loads((log_dir / "run_manifest.json").read_text(encoding="utf-8"))
+    assert manifest["config"]["norm_style"] == "post"
+    assert manifest["config"]["tie_weights"] is False
+    assert manifest["config"]["scale_residual_init"] is False
+    assert manifest["n_params"] == base_params + 64 * 32
+    assert manifest["n_params"] > manifest["n_params_non_wpe"] > manifest["n_params_backbone"] > 0
+    assert manifest["lr"] == 6e-4
+    assert manifest["train_time_sec"] >= 0.0
+    assert summary["n_params_backbone"] == manifest["n_params_backbone"]
+
+    reloaded = load_gpt_from_checkpoint(out_dir / "ckpt_best.pt", map_location="cpu")
+    assert reloaded.config.norm_style == "post"
+    assert reloaded.config.tie_weights is False
+    assert reloaded.config.scale_residual_init is False
+
 
 

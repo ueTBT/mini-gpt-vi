@@ -728,6 +728,23 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_PRELOAD_RAM_MAX_MB,
         help="Nạp sẵn các tệp .bin <= ngưỡng MB vào RAM thay vì memmap rời rạc (0 để luôn memmap).",
     )
+    parser.add_argument(
+        "--norm_style",
+        type=str,
+        choices=("pre", "post"),
+        default=None,
+        help="Ghi đè kiểu chuẩn hóa LayerNorm ('pre' hoặc 'post') cho Micro-Ablation.",
+    )
+    parser.add_argument(
+        "--no_tie_weights",
+        action="store_true",
+        help="Tắt chia sẻ trọng số wte và lm_head (tie_weights=False) cho Micro-Ablation.",
+    )
+    parser.add_argument(
+        "--no_scale_residual_init",
+        action="store_true",
+        help="Tắt thu nhỏ std khởi tạo lớp chiếu residual 0.02/sqrt(2L) cho Micro-Ablation.",
+    )
 
     args = parser.parse_args(argv)
 
@@ -765,6 +782,14 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
     try:
         set_seed(args.seed + ctx.rank)
         config = GPTConfig.from_yaml(args.config)
+        cfg_overrides = config.to_dict()
+        if args.norm_style is not None:
+            cfg_overrides["norm_style"] = args.norm_style
+        if args.no_tie_weights:
+            cfg_overrides["tie_weights"] = False
+        if args.no_scale_residual_init:
+            cfg_overrides["scale_residual_init"] = False
+        config = GPTConfig(**cfg_overrides)
         data_paths = validate_data_dir(args.data_dir, require_test=not args.no_eval_test)
         data_fingerprint = compute_data_fingerprint(args.data_dir)
 
@@ -798,6 +823,10 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
         assert isinstance(raw_model, GPT)
 
         n_params = raw_model.count_parameters(non_embedding=False)
+        n_params_non_wpe = raw_model.count_parameters(non_embedding=True)
+        wte_numel = raw_model.wte.weight.numel()
+        lm_head_extra = 0 if config.tie_weights else raw_model.lm_head.weight.numel()
+        n_params_backbone = n_params_non_wpe - wte_numel - lm_head_extra
         git_commit = get_git_commit_short()
         tokens_per_step = args.batch_size * config.block_size * args.grad_accum_steps * ctx.world_size
         hardware_label = (
@@ -896,6 +925,14 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                 "model_config": str(args.config),
                 "config": config.to_dict(),
                 "n_params": n_params,
+                "n_params_non_wpe": n_params_non_wpe,
+                "n_params_backbone": n_params_backbone,
+                "lr": args.lr,
+                "min_lr": args.min_lr,
+                "warmup_steps": args.warmup_steps,
+                "batch_size": args.batch_size,
+                "grad_accum_steps": args.grad_accum_steps,
+                "seed": args.seed,
                 "git_commit": git_commit,
                 "hardware": hardware_label,
                 "world_size": ctx.world_size,
@@ -1249,6 +1286,7 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                 "best_val_loss": best_val_loss if math.isfinite(best_val_loss) else None,
                 "last_train_loss": last_train_loss if math.isfinite(last_train_loss) else None,
                 "stopped_early_reason": stopped_early_reason,
+                "train_time_sec": round(time.monotonic() - start_wall, 2),
                 "test_metrics": test_summary,
             }
             manifest_path.write_text(
