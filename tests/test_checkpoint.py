@@ -7,6 +7,7 @@ chính xác giữa 2 lần chạy, snapshot Scaling Law và hợp đồng nạp 
 
 from __future__ import annotations
 
+import contextlib
 import csv
 import json
 import math
@@ -21,9 +22,11 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import src.train.train_lm as train_lm_mod
 from src.models.gpt import GPT, GPTConfig
 from src.train.train_lm import (
     TRAIN_METRICS_HEADER,
+    DistributedContext,
     close_token_array,
     compute_data_fingerprint,
     configure_optimizer,
@@ -362,4 +365,156 @@ def test_load_token_array_ram_and_memmap_equivalence(tmp_path: Path) -> None:
     np.array([0, 5, 99], dtype=np.uint16).tofile(bad_bin)
     with pytest.raises(ValueError, match="vocab_size"):
         load_token_array(bad_bin, min_tokens=2, vocab_size=64, preload_max_mb=1536)
+
+
+def test_ddp_non_master_rank_milestone_eval_parity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kiểm chứng rank phụ (is_master=False) cũng cập nhật milestone_saved đồng bộ với rank 0."""
+    data_dir, cfg_path = _create_tiny_dataset_and_config(tmp_path)
+    orig_eval_split = train_lm_mod.evaluate_split
+    eval_counts: dict[int, int] = {}
+
+    for rank, is_master in ((0, True), (1, False)):
+        calls = 0
+
+        def _counting_eval(*args: object, **kwargs: object) -> tuple[float, float, int]:
+            nonlocal calls
+            calls += 1
+            return orig_eval_split(*args, **kwargs)  # type: ignore[arg-type]
+
+        def _fake_dist(r: int = rank, master: bool = is_master) -> DistributedContext:
+            return DistributedContext(
+                rank=r,
+                local_rank=r,
+                world_size=2,
+                is_distributed=False,
+                is_master=master,
+                device=torch.device("cpu"),
+            )
+
+        monkeypatch.setattr(train_lm_mod, "setup_distributed", _fake_dist)
+        monkeypatch.setattr(train_lm_mod, "evaluate_split", _counting_eval)
+
+        out_dir = tmp_path / f"rank_{rank}_ckpts"
+        log_dir = tmp_path / f"rank_{rank}_logs"
+        # world_size=2 -> 2 * 16 * 2 * 2 = 128 tokens/step -> milestone_tokens=200 tại step 2
+        train(
+            [
+                "--config", str(cfg_path),
+                "--data_dir", str(data_dir),
+                "--out_dir", str(out_dir),
+                "--log_dir", str(log_dir),
+                "--run_name", f"ddp_milestone_r{rank}",
+                "--batch_size", "2",
+                "--grad_accum_steps", "2",
+                "--max_steps", "5",
+                "--lr", "1e-3",
+                "--eval_interval", "3",
+                "--eval_iters", "2",
+                "--log_interval", "5",
+                "--save_interval", "5",
+                "--milestone_tokens", "200",
+                "--seed", "42",
+                "--max_wall_hours", "0",
+                "--no_tensorboard",
+                "--no_eval_test",
+            ]
+        )
+        eval_counts[rank] = calls
+
+    assert eval_counts[0] == 3
+    assert eval_counts[1] == 3
+
+    rank0_out = tmp_path / "rank_0_ckpts"
+    snap = torch.load(rank0_out / "ckpt_scaling_snapshot.pt", map_location="cpu", weights_only=False)
+    assert snap["tokens_seen"] == 256
+
+    csv_path = tmp_path / "rank_0_logs" / "train_metrics.csv"
+    with csv_path.open("r", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    step2_rows = [row for row in rows if row["step"] == "2"]
+    assert len(step2_rows) == 1
+    assert step2_rows[0]["val_loss"] != ""
+    assert step2_rows[0]["val_ppl"] != ""
+
+
+def test_ddp_non_master_rank_skips_test_eval_on_early_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Kiểm chứng rank phụ (is_master=False) cũng bỏ qua barrier & test eval khi dừng sớm."""
+    data_dir, cfg_path = _create_tiny_dataset_and_config(tmp_path)
+
+    class _FakeDDP(torch.nn.Module):
+        def __init__(self, module: torch.nn.Module, device_ids: list[int] | None = None) -> None:
+            super().__init__()
+            del device_ids
+            self.module = module
+
+        def forward(self, *args: object, **kwargs: object) -> object:
+            return self.module(*args, **kwargs)
+
+        def no_sync(self) -> contextlib.AbstractContextManager[None]:
+            return contextlib.nullcontext()
+
+    barrier_calls = 0
+    test_eval_calls = 0
+    orig_eval_split = train_lm_mod.evaluate_split
+
+    def _fake_broadcast(tensor: torch.Tensor, src: int = 0) -> None:
+        del src
+        tensor.fill_(1)
+
+    def _fake_barrier() -> None:
+        nonlocal barrier_calls
+        barrier_calls += 1
+
+    def _spy_eval(*args: object, **kwargs: object) -> tuple[float, float, int]:
+        nonlocal test_eval_calls
+        max_batches = kwargs.get("max_batches", args[4] if len(args) > 4 else None)
+        if max_batches == 0:
+            test_eval_calls += 1
+        return orig_eval_split(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(
+        train_lm_mod,
+        "setup_distributed",
+        lambda: DistributedContext(
+            rank=1,
+            local_rank=1,
+            world_size=2,
+            is_distributed=True,
+            is_master=False,
+            device=torch.device("cpu"),
+        ),
+    )
+    monkeypatch.setattr(train_lm_mod, "DDP", _FakeDDP)
+    monkeypatch.setattr(train_lm_mod.dist, "all_reduce", lambda *args, **kwargs: None)
+    monkeypatch.setattr(train_lm_mod.dist, "broadcast", _fake_broadcast)
+    monkeypatch.setattr(train_lm_mod.dist, "barrier", _fake_barrier)
+    monkeypatch.setattr(train_lm_mod, "evaluate_split", _spy_eval)
+
+    summary = train(
+        [
+            "--config", str(cfg_path),
+            "--data_dir", str(data_dir),
+            "--out_dir", str(tmp_path / "rank1_out"),
+            "--log_dir", str(tmp_path / "rank1_log"),
+            "--batch_size", "2",
+            "--grad_accum_steps", "1",
+            "--max_steps", "4",
+            "--eval_interval", "4",
+            "--eval_iters", "2",
+            "--log_interval", "4",
+            "--save_interval", "4",
+            "--seed", "42",
+            "--max_wall_hours", "0",
+            "--no_tensorboard",
+        ]
+    )
+
+    assert summary["completed_steps"] == 1
+    assert barrier_calls == 0
+    assert test_eval_calls == 0
+
 

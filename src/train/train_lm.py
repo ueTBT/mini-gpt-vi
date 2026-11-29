@@ -837,7 +837,9 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
             last_val_loss = float(ckpt.get("val_loss", float("nan")))
             last_train_loss = float(ckpt.get("train_loss", float("nan")))
             _restore_rng_states(ckpt.get("rng_states"))
-            milestone_saved = (args.out_dir / "ckpt_scaling_snapshot.pt").is_file()
+            milestone_saved = (args.out_dir / "ckpt_scaling_snapshot.pt").is_file() or (
+                args.milestone_tokens > 0 and tokens_seen >= args.milestone_tokens
+            )
             if ctx.is_master:
                 print(
                     f"[Resume] Khôi phục từ {args.resume} | step={start_step} | "
@@ -916,6 +918,7 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
         loss_ema: float | None = None
         completed_steps = start_step
         stopped_early_reason: str | None = None
+        stopped_early = False
 
         for step_idx in range(start_step, args.max_steps):
             step_t0 = time.perf_counter()
@@ -1023,7 +1026,8 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                 and tokens_seen >= args.milestone_tokens
             )
 
-            if should_eval or milestone_hit:
+            did_eval = should_eval or milestone_hit
+            if did_eval:
                 val_loss, _, _ = evaluate_split(
                     model,
                     val_data,
@@ -1040,7 +1044,7 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                 val_ppl = float("nan")
 
             if ctx.is_master:
-                if should_eval or (completed_steps % args.log_interval == 0):
+                if did_eval or (completed_steps % args.log_interval == 0):
                     val_str = f"{last_val_loss:.4f}" if math.isfinite(last_val_loss) else "n/a"
                     print(
                         f"step {completed_steps}/{args.max_steps} | tokens={tokens_seen:,} | "
@@ -1072,7 +1076,7 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                         tb_writer.add_scalar("train/loss", last_train_loss, completed_steps)
                         tb_writer.add_scalar("train/lr", current_lr, completed_steps)
                         tb_writer.add_scalar("perf/tokens_per_sec", tok_per_sec, completed_steps)
-                        if should_eval and math.isfinite(last_val_loss):
+                        if did_eval and math.isfinite(last_val_loss):
                             tb_writer.add_scalar("val/loss", last_val_loss, completed_steps)
                             tb_writer.add_scalar("val/ppl", val_ppl, completed_steps)
                     if wandb_run is not None:
@@ -1082,13 +1086,13 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                             "tokens_seen": tokens_seen,
                             "perf/tokens_per_sec": tok_per_sec,
                         }
-                        if should_eval and math.isfinite(last_val_loss):
+                        if did_eval and math.isfinite(last_val_loss):
                             wb_payload["val/loss"] = last_val_loss
                             wb_payload["val/ppl"] = val_ppl
                         wandb_run.log(wb_payload, step=completed_steps)
 
                 ckpt_payload: dict[str, Any] | None = None
-                if should_eval and math.isfinite(last_val_loss) and last_val_loss < best_val_loss:
+                if did_eval and math.isfinite(last_val_loss) and last_val_loss < best_val_loss:
                     best_val_loss = last_val_loss
                     ckpt_payload = _build_checkpoint_payload(
                         raw_model,
@@ -1122,7 +1126,6 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                             data_fingerprint,
                         )
                     save_checkpoint_atomic(args.out_dir / "ckpt_scaling_snapshot.pt", ckpt_payload)
-                    milestone_saved = True
                     print(
                         f"[Milestone] Đã đóng băng ckpt_scaling_snapshot.pt tại tokens_seen={tokens_seen:,}"
                     )
@@ -1144,6 +1147,9 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                         )
                     save_checkpoint_atomic(args.out_dir / "ckpt_latest.pt", ckpt_payload)
 
+            if milestone_hit:
+                milestone_saved = True
+
             wall_elapsed_hours = (time.monotonic() - start_wall) / 3600.0
             local_stop = 0
             if ctx.is_master:
@@ -1161,6 +1167,7 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                 local_stop = int(stop_tensor.item())
 
             if local_stop == 1:
+                stopped_early = True
                 if ctx.is_master:
                     print(f"[WallGuard] Dừng an toàn ({stopped_early_reason}) và lưu ckpt_latest.pt...")
                     payload = _build_checkpoint_payload(
@@ -1189,7 +1196,7 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
             test_bin is not None
             and test_data is not None
             and not args.no_eval_test
-            and stopped_early_reason is None
+            and not stopped_early
         ):
             if ctx.is_distributed:
                 dist.barrier()
