@@ -1,0 +1,25 @@
+{
+  "model": "mini_gpt_20m",
+  "checkpoint": "/kaggle/input/datasets/tbt326/mini-gpt-vi-checkpoint/gpt_20m_ckpt_best.pt",
+  "params": 20552064,
+  "config": {
+    "vocab_size": 16384,
+    "block_size": 256,
+    "n_layer": 8,
+    "n_head": 6,
+    "n_embd": 384,
+    "dropout": 0.1,
+    "bias": false,
+    "norm_style": "pre",
+    "tie_weights": true,
+    "scale_residual_init": true
+  },
+  "val_loss": 3.201251,
+  "val_ppl": 24.56,
+  "test_loss": 3.178932,
+  "test_ppl": 24.02,
+  "test_bpc": 1.2394,
+  "test_tokens": 12023779,
+  "test_chars_nfc": 44493828,
+  "eval_time_sec": 145.57
+}

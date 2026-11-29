@@ -13,6 +13,7 @@ MODEL_LABELS = {
     "ngram_3_results.json": "3-gram Kneser-Ney",
     "lstm_results.json": "LSTM (2 tầng)",
     "gpt_results.json": "Mini-GPT (Pre-train)",
+    "gpt_20m_eval.json": "Mini-GPT 20M (Pre-train)",
 }
 GEN_MODEL_LABELS = {
     "lstm_gen_eval.json": "LSTM (2 tầng)",
@@ -56,8 +57,8 @@ def nested(data: Dict[str, Any], *keys: str, default: Any = None) -> Any:
 
 def result_section(data: Dict[str, Any]) -> Dict[str, Any]:
     ##Nhận diện phần kết quả tiếng Việt hoặc tiếng Anh.
-    section = nested(data, "ket_qua", "results", default={})
-    return section if isinstance(section, dict) else {}
+    section = nested(data, "ket_qua", "results", default=None)
+    return section if isinstance(section, dict) else data
 
 
 def history_section(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -98,8 +99,8 @@ def configure_axes(axis: Any) -> None:
 def save_figure(figure: Any, output_dir: Path, stem: str) -> List[Path]:
     ##Lưu một biểu đồ ở định dạng PDF vector và PNG 300 DPI.
     paths = [output_dir / f"{stem}.pdf", output_dir / f"{stem}.png"]
-    figure.savefig(paths[0], bbox_inches="tight")
-    figure.savefig(paths[1], dpi=300, bbox_inches="tight")
+    figure.savefig(paths[0], bbox_inches="tight", pad_inches=0.15)
+    figure.savefig(paths[1], dpi=300, bbox_inches="tight", pad_inches=0.15)
     plt.close(figure)
     return paths
 
@@ -113,8 +114,8 @@ def collect_files(results_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], Dict[st
         if path.is_file():
             model_results[filename] = load_json(path)
             print(f"Đã đọc kết quả mô hình: {path}")
-        elif filename == "gpt_results.json":
-            print(f"Không tìm thấy kết quả tùy chọn: {path}; sẽ bỏ qua Mini-GPT.")
+        elif filename in ("gpt_results.json", "gpt_20m_eval.json"):
+            print(f"Không tìm thấy kết quả tùy chọn: {path}; sẽ bỏ qua mô hình này.")
     for filename in GEN_MODEL_LABELS:
         path = results_dir / filename
         if path.is_file():
@@ -236,7 +237,7 @@ def plot_ppl_bpc(model_results: Dict[str, Dict[str, Any]], output_dir: Path) -> 
         annotate_bars(axis, bars)
         axis.set_title(title, fontsize=11)
         axis.set_ylabel(ylabel, fontsize=10)
-        axis.set_xticks(positions, labels, rotation=18, ha="right", fontsize=8)
+        axis.set_xticks(positions, labels, rotation=25, ha="right", fontsize=8)
         configure_axes(axis)
         finite = [value for value in values if np.isfinite(value)]
         if finite:
