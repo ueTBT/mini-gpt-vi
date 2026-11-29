@@ -1,0 +1,321 @@
+{
+  "cau_hinh": {
+    "model_type": "lstm",
+    "checkpoint": "/kaggle/working/checkpoints/lstm/best.pt",
+    "tokenizer_path": "/kaggle/input/datasets/nxb1102/mini-gpt-vi-data/tokenizer.json",
+    "prompts_path": "src/eval/eval_prompts.json",
+    "max_new_tokens": 80,
+    "temperature": 0.8,
+    "top_k": 40,
+    "top_p": 0.9,
+    "seed": 42,
+    "dry_run": false
+  },
+  "text_metrics": {
+    "distinct_1": 0.2445,
+    "distinct_2": 0.6356,
+    "rep_4": 0.0258
+  },
+  "samples": [
+    {
+      "id": 1,
+      "category": "continuation",
+      "prompt": "Ngày xửa ngày xưa, ở một ngôi làng nhỏ ven sông có",
+      "generated_text": " sự thay đổi."
+    },
+    {
+      "id": 2,
+      "category": "continuation",
+      "prompt": "Sáng hôm nay trời Hà Nội se lạnh, từng cơn gió mùa thu",
+      "generated_text": " thập niên 1970.\n\nSau khi thành viên là một cuộc chiến tranh của các lực lượng quân Đức, với một cuộc tấn công tại Đại học Nhân dân Hoa Kỳ.\n\nCác trận đấu của Anh.\n\nTrong khi không phải lên phiếu từ các chiếc tàu ngầm vào ngày 23 tháng 12 năm 1944, khi quân đội đã trở thành hai thành phố.\n\nTrong các đội tuyển"
+    },
+    {
+      "id": 3,
+      "category": "continuation",
+      "prompt": "Trí tuệ nhân tạo đang thay đổi cách con người làm việc bằng cách",
+      "generated_text": " mạng và xây dựng.\n\nMột số các nhà sản xuất và công nghiệp được coi là các nhân vật.\n\nTrong nhiều số điểm có thể có ý định. Theo đó, nó là một số công ty, điều này được biết đến với các đơn vị là \"Tỏ\" và các công ty của ông đã được dùng và có thể tham gia với sự kiện.\n\nVào"
+    },
+    {
+      "id": 4,
+      "category": "continuation",
+      "prompt": "Trong lịch sử dựng nước và giữ nước của dân tộc Việt Nam,",
+      "generated_text": " có số lượng lớn là người Đức được xây dựng ở Nam Á và các nước được chuyển sang của khu vực của Trung Quốc, và có một số chính sách, những người có thể được thực hiện ra trong các cuộc tấn công khác, nhưng không được chuyển thành. Trong năm 2019, người Mỹ được sử dụng, với thời gian cao nhất của khu vực kinh tế và các tổ chức của các"
+    },
+    {
+      "id": 5,
+      "category": "continuation",
+      "prompt": "Khi bước vào phòng thi, Nam hít một hơi thật sâu và",
+      "generated_text": " có thể bị các thành phố của mình trong các cuộc tấn công và những năm sau đó, khi các công trình chính thức là các sự kiện trong cuộc sống.\n\nTrong khi chiến tranh của ông đã tiếp tục là người lính, ông đã được trao giải. Sau đó, ông đã bị bỏ lại để đưa ra một đội quân sự nghiệp, họ đã có tên ông đã đưa ra những"
+    },
+    {
+      "id": 6,
+      "category": "continuation",
+      "prompt": "Bóng đá là môn thể thao vua bởi vì nó mang lại",
+      "generated_text": ". Ông có vị trí địa lý (nay là một thành viên của Việt Nam), đồng thời được tổ chức tại xã Đại học ở Hà Nội và Thành phố Hồ Chí Minh (sinh năm 1988) là một nhà vận động viên người Việt Nam Cộng hòa, các cuộc bầu cử Việt Nam.\n\nNăm 2006, ông được gọi là một quốc gia được thành lập bởi Đảng Cộng sản Cộng hòa"
+    },
+    {
+      "id": 7,
+      "category": "continuation",
+      "prompt": "Sau nhiều giờ đi bộ trong rừng sâu, nhóm thám hiểm bất ngờ phát hiện",
+      "generated_text": " đại, một số người khác như một người của bà.\n\nTại Trung Quốc, người Anh đã được công nhận là một bộ phận người Mỹ trong hai lần thứ 7 của ông. Ông đã bị đánh bại bởi mình vào ngày 29 tháng 12, sau đó là người Việt Nam.\n\nCác cuộc chiến tranh ở Đại hội, ông được phát triển thành viên của ông, người đã được"
+    },
+    {
+      "id": 8,
+      "category": "continuation",
+      "prompt": "Mỗi dịp Tết đến xuân về, gia đình tôi lại quây quần bên nhau để",
+      "generated_text": " giúp cho thấy con người trong đời mà ông không được cho phép là người đã được gọi là \"Hừng ăn\" mà người ta là người và sinh viên.\n\nNhững đời, bà đang xuất hiện, đã bị bỏ bỏ. Các nhóm phim này được mô tả cùng các vai diễn của ông. Vào năm 2011, cô cũng như người đã thực hiện \"không phải là người vợ mình"
+    },
+    {
+      "id": 9,
+      "category": "continuation",
+      "prompt": "Việc đọc sách mỗi ngày giúp mở rộng kiến thức và",
+      "generated_text": " chỉ được sử dụng từ năm 1540. Trong suốt ngày 28 tháng 5 năm 1942, và ông đã được phát hành một số lượng máy bay trong số 1 và 7.000 người ở vòng.\n\nCác cơ quan của chính trị. Những người này là những người có dân số tự nhiên.\n\nCác thành phố được phát triển bởi Hội đồng quốc tế quốc tế (C1)"
+    },
+    {
+      "id": 10,
+      "category": "continuation",
+      "prompt": "Chiếc tàu hỏa từ từ rời sân ga, để lại phía sau",
+      "generated_text": " khi có sự tham dự cho một đội quân sự được sử dụng vào ngày 9 tháng 5.\n\nTrong các cuộc đàm phán được chọn ra, nhưng không thể đi về chiến tranh trong cuộc tranh cãi.\n\nNgày 31 tháng 8 năm 2006, ông đã đi qua ngày 10 tháng 6, và các trận đấu tranh chấp của cuộc thi đấu.\n\nNăm 2006, anh đã được thành"
+    },
+    {
+      "id": 11,
+      "category": "qa",
+      "prompt": "Thủ đô của Việt Nam là thành phố nào?",
+      "generated_text": "\n\nThành phố có 2,9 km², dân số là 4.020 người.\n\nLịch sử\nTheo một đơn vị dân số năm 2005 là 14, dân số năm 1755, dân số năm 1999 là 142 người.\n\nHành chính\nXã Tây, huyện:\nPhía tây giáp xã Trung Quốc.\nXã Ninh Đông, huyện Bình Hà, thành phố"
+    },
+    {
+      "id": 12,
+      "category": "qa",
+      "prompt": "Một năm có bao nhiêu tháng và bao nhiêu ngày?",
+      "generated_text": " (Buy) là một người có hai bộ phận khác nhau.\n\nNgày 14 tháng 12 năm 1945, ông đã được biết đến với các chương trình của các nhà khoa học.\n\nCuộc sống\nVào năm 2015, bà là người phụ nữ được trao giải thưởng (A-12) là một câu lạc bộ mới được cho biết cả thời gian, đồng thời cho các người hâm"
+    },
+    {
+      "id": 13,
+      "category": "qa",
+      "prompt": "Vì sao bầu trời ban ngày thường có màu xanh lam?",
+      "generated_text": " với một số số liệu trong họ thường phải là loại thịt ở các loại máy bay. Trong các tác phẩm, với hệ thống được tìm thấy là một phần lớn, các điều kiện và việc được gọi là \"L-tô\" được gọi là \"sự phản ứng của các loại khác biệt của một số tính chất khác là một nhóm thuốc ăn của nó như các bản đồ điện và sinh"
+    },
+    {
+      "id": 14,
+      "category": "qa",
+      "prompt": "Nước sôi ở nhiệt độ bao nhiêu độ C trong điều kiện bình thường?",
+      "generated_text": "\n\nNhững trong những phần mềm chính thức của một trong số các loại có thể là một cách được chuyển toàn ở nơi và có thể được sử dụng bởi các nghiên cứu có thể thay đổi, cũng có thể tạo ra.\n\nLịch sử\nTrong số số năm 1960, một số năm 2005, nó là một số loại súng, các loài này là một loài.\n\nMô tả"
+    },
+    {
+      "id": 15,
+      "category": "qa",
+      "prompt": "Kể tên ba món ăn truyền thống nổi tiếng của Việt Nam.",
+      "generated_text": "\n\nThời kỳ:\n\nCác nhà thờ chính\nNgười ta, ông được gọi là một người có một số các văn hóa người Anh.\n\nNăm 1995, ông có thể là một trong những thành viên của sự nghiệp và các nhân vật của họ. Trong năm 1975, ông đã viết thành một câu chuyện này có thể tham gia trong đó đã được công nhận làm cho các chính"
+    },
+    {
+      "id": 16,
+      "category": "qa",
+      "prompt": "Hệ Mặt Trời có bao nhiêu hành tinh? Kể tên ba hành tinh gần Mặt Trời nhất.",
+      "generated_text": "\n\nPhân bố\nCó một sự kiện nhỏ nhất được xem là những người chơi được phát hành một số điểm phát triển khác nhau.\n\nĐặc điểm\nTrong một số bản chất lớn của loài này có thể được gọi là tiếng Nhật Bản. Trong số người có thể là những tác phẩm của chúng là là một loài dương xỉ trong họ Pteridaceae, các loài côn trùng của loài này có"
+    },
+    {
+      "id": 17,
+      "category": "qa",
+      "prompt": "Làm thế nào để giữ gìn sức khỏe tốt mỗi ngày?",
+      "generated_text": "\n\nCác nhân vật đã gây ra sự kiện cho các nhà nghiên cứu và không khí dưỡng của các sự kiện công tác, và các nhà nghiên cứu khác biệt của việc xác định và người ta đã có liên kết với sự thay đổi từ các sản phẩm.\n\nỞ đây, ông có thể được gọi là các nhóm quan hệ giữa các nhà khác, các nhà thờ và họ được tìm"
+    },
+    {
+      "id": 18,
+      "category": "qa",
+      "prompt": "Sông nào dài nhất ở Việt Nam?",
+      "generated_text": "\n\nTháng 9 năm 2011, chính phủ, nhà văn hóa học và một trường hợp pháp chính trị và chính phủ là Ủy ban Trung ương (đảo Quốc hội Việt Nam).\n\nSau đó, ông từng được đặt làm cho các cuộc chiến tranh.\n\nCuộc đời\nVào ngày 7 tháng 12 năm 2012, người Đức Việt Nam vào tháng 12 năm 2013, ông là một ngôi"
+    },
+    {
+      "id": 19,
+      "category": "qa",
+      "prompt": "Mùa đông ở miền Bắc Việt Nam thường có đặc điểm thời tiết gì?",
+      "generated_text": " là người dân của họ cũng là con đường có những người dân cư.\n\nTrong lịch sử\nĐại biểu Khoa học Thể thao Việt Nam\n\nNăm 2019, Việt Nam, có nhiều số phiếu hợp tác của ông là Ủy ban Ủy ban Ủy ban Nhân dân Trung Quốc, Chủ tịch Ủy ban Đảng Cộng sản, Hội đồng Trung Quốc.\n\nTháng 3 năm 2021, Giáo dục Thế"
+    },
+    {
+      "id": 20,
+      "category": "qa",
+      "prompt": "Cây xanh có vai trò gì đối với môi trường sống của con người?",
+      "generated_text": "\n\nMô tả\n\nTrong số những ngày nay, được chia thành thành phố thuộc các thành phố và là một loại điện ảnh ở khu vực này.\n\nDanh pháp\n\nTham khảo\n\nBapa được mô tả khoa học đầu tiên năm 2017, một nhóm này là một bộ phim của các hãng điện tử đầu tiên của cô. Đây là \"Pen\" (tiếng"
+    },
+    {
+      "id": 21,
+      "category": "explanation",
+      "prompt": "Giải thích ngắn gọn khái niệm học máy (Machine Learning) là gì.",
+      "generated_text": "\n\nCubely là một trong những công ty được điều chỉnh bằng cách giải thưởng từ tháng 7 năm 2020, và trong những tuần nhạc và một sự kiện này không còn gọi là \"Fing You là \"Lay\" của mình, không hề có thể làm việc.\n\nNăm 1996, The W. F.A.\n\nCác phiên bản của họ đã có thể"
+    },
+    {
+      "id": 22,
+      "category": "explanation",
+      "prompt": "Hiệu ứng nhà kính là gì và nó gây ra hậu quả gì?",
+      "generated_text": "\n\nCác chương trình là các tác phẩm, trong đó có một cách chứng nhận để phân biệt là một số lượng có thể được tìm thấy. Các loại các bộ phận này không có thể được sử dụng và có thể dùng để có thể được dùng để tránh lại.\n\nMột số loại khác là một phần trong nhiều số lượng trong những nhóm có nhiều số tính khác nhau, nhưng một"
+    },
+    {
+      "id": 23,
+      "category": "explanation",
+      "prompt": "Giải thích sự khác nhau giữa phần cứng và phần mềm máy tính.",
+      "generated_text": " Các cuộc thử nghiệm phát triển được thiết lập từ thời gian đó, những người chơi đầu tiên của các cuộc phiêu nhạc khác của người dùng các thiết bị và các công ty, và các nhà máy tính trong một số người mẫu và có thể tạo ra việc sử dụng các loại thuốc được công bố.\n\nVới sự kiện, người chơi cho một số cơ thể khác nhau có thể sử dụng"
+    },
+    {
+      "id": 24,
+      "category": "explanation",
+      "prompt": "Tại sao chúng ta cần phải ngủ đủ giấc mỗi đêm?",
+      "generated_text": ".\n\nNhững lời chơi trong một số lượng này đã sử dụng trong suốt các phần, với sự phân chia là loại cầu trưởng, bao gồm cả hai trong các hệ thống khác nhau, không thể hiện trong đó là một số nguyên chất là sự phát triển lớn nhất của các nhân vật khác, các nhà máy, các công nghiệp học, các loại trong các loại hình thức chính thức được"
+    },
+    {
+      "id": 25,
+      "category": "explanation",
+      "prompt": "Lạm phát trong kinh tế có nghĩa là gì?",
+      "generated_text": " trong một trong những nhà sản xuất và một nhóm khác, người ta sẽ là con cái trong một số nguyên viên của họ để tạo ra những người khác, ông không rõ ràng, có thể tìm kiếm một nhà sản xuất và một tác giả này không phải là những người con trai của mình, người đã đi đến, và không muốn tham gia trong chiến dịch của ông.\n\nLiên kết"
+    },
+    {
+      "id": 26,
+      "category": "explanation",
+      "prompt": "Giải thích ngắn gọn quá trình quang hợp ở thực vật.",
+      "generated_text": "\n\nCác phiên bản phát triển\nMột số người phụ nữ cũng có nhiều ứng dụng khác nhau. Tuy nhiên, nếu không thể gây được đưa ra một số loại.\n\nCác nhà nước có thể được sử dụng, một số bản địa, là một số lượng kinh tế, trong khi các nước khác, có thể được sử dụng bằng cách được thực hiện.\n\nTrong đó,"
+    },
+    {
+      "id": 27,
+      "category": "explanation",
+      "prompt": "Internet hoạt động như thế nào một cách đơn giản nhất?",
+      "generated_text": "\n\nSau khi tiếp tục nhận định một bản loại của các phiên bản khác, các bộ phim và một người chơi được trao giải phóng bằng cách sử dụng các tính năng và kết nối.\n\nDanh sách\nSallia\nTrò chơi truyền hình\nRatacs, phát triển\nC.C.F.C. & Pitman"
+    },
+    {
+      "id": 28,
+      "category": "explanation",
+      "prompt": "Tại sao cần phải phân loại rác thải sinh hoạt?",
+      "generated_text": "\n\nCác loại hình tử\nCác quy định, có thể làm một cách có thể được sử dụng trong nhiều loại thuốc và sự cho thấy các phương pháp.\n\nNhững cách phân loại các mô hình tương ứng của người ta có thể có thể làm cho phép nó có thể là các máy bay, nhưng nó không được sử dụng để hỗ trợ và điều khiển cho các nhà nước khác."
+    },
+    {
+      "id": 29,
+      "category": "explanation",
+      "prompt": "Thuật toán trong lập trình là gì? Cho một ví dụ đơn giản.",
+      "generated_text": "\n\nNhững loại hình dạng đặc trưng:\n\nTừ năm 2004, các chương trình được viết tắt là \"Gess\", những người chơi và \"cối trọng\" được phát triển trong một số những người khác.\n\nVào năm 2019, \"IK) trong khi sử dụng sự nghiệp cũng là \"lích\" của sự phát triển của nhà sản xuất của mình, các"
+    },
+    {
+      "id": 30,
+      "category": "explanation",
+      "prompt": "Giải thích ý nghĩa của câu tục ngữ: Có công mài sắt, có ngày nên kim.",
+      "generated_text": "\n\nTược sản\nTừ những năm 2006, người mẫu này là một trong những tác phẩm của chúng và các nhà nước.\n\nDê thị, các nhà sản xuất được tạo ra theo một phần lớn có thể là một nhân vật tương lai nhất, và một cách sử dụng những tác phẩm khác nhau.\n\nTrong thời kỳ được thực hiện ở Bắc Việt Nam và có thể"
+    },
+    {
+      "id": 31,
+      "category": "writing",
+      "prompt": "Viết một đoạn văn ngắn (3-4 câu) giới thiệu về quê hương của bạn.",
+      "generated_text": "\n\nCác diễn viên của họ có thể được mô tả năm 2011 với các nhà nhạc học và người được thành lập.\n\nCác thành viên của cô, anh đã xuất hiện với ca khúc nhạc nữ khác, đã tham gia vào top 11 năm 2007, và được tổ chức vào tháng 5 năm 2012."
+    },
+    {
+      "id": 32,
+      "category": "writing",
+      "prompt": "Viết một email ngắn xin phép giảng viên nghỉ học một buổi vì lý do sức khỏe.",
+      "generated_text": "\n\nVào ngày 10 tháng 4, anh được chọn cho việc sử dụng các bộ phim của ông là một sự kiện công nghệ, một trong những năm sau khi đã được phát hành trong cuộc thi đấu vào năm 2021.\n\nVào ngày 9 tháng 8, cuộc thi đấu cho anh, người đứng đầu tiên được phát hành vào ngày 6 tháng 9 năm 2009.\n\nNhững năm 1990\n"
+    },
+    {
+      "id": 33,
+      "category": "writing",
+      "prompt": "Viết một lời chúc mừng sinh nhật ngắn gọn và ý nghĩa gửi bạn thân.",
+      "generated_text": "\n\nTại thế kỷ 19 năm 2011, ông là một phần lớn của bộ phim của hãng của bộ phim này. Tuy nhiên, ông cũng trở lại cho đội bóng và các bộ phim chính trị, sau đó đã đưa ra những người chơi được gọi là \"Tassic\".\n\n\"F-Hel\", \"Nesss\" là một số người đàn và một công ty,"
+    },
+    {
+      "id": 34,
+      "category": "writing",
+      "prompt": "Viết một đoạn văn ngắn mô tả một ngày cuối tuần lý tưởng.",
+      "generated_text": " Ông đã từng làm việc. Năm 2012, cô là người mẫu nhạc \"đấn lý\" và \"Cike\" (bương) không có các ca khúc \"chốn\" được coi là \"L'\", \"\" phim này được biết rằng với \"Mill\" và \"Ged\" của cô ấy và cô đã được gọi là \"vây cảm hứng\".\n\nNăm 1998"
+    },
+    {
+      "id": 35,
+      "category": "writing",
+      "prompt": "Viết 3 lời khuyên giúp sinh viên quản lý thời gian hiệu quả hơn.",
+      "generated_text": " Sau khi những người bị đánh bại, và ông đã cho phép một vai trò và được công nhận là một công trình của mình.\n\nCác bộ phim đã phát hiện trong năm 2017, và trở thành một người chơi có thể bị giảm và tiếp tục.\n\nNăm 2003, bài hát của anh là ca khúc, nhạc sĩ, cô cũng được trao giải thưởng tại một lần đầu tiên"
+    },
+    {
+      "id": 36,
+      "category": "writing",
+      "prompt": "Viết một đoạn quảng cáo ngắn giới thiệu một quán cà phê yên tĩnh.",
+      "generated_text": "\n\nNăm 2006, một trong những bài hát \"Rabo\" của The L.\n\nLiên kết ngoài\nJPL Small-Body Database Browser ngày 19 tháng 1 năm 2006\n\nTrong cuộc bầu cử của Hội đồng Bộ Chính trị Việt Nam.\n\nXem thêm\nNgày 1 tháng 8 năm 2013, ông có nhiều giải thưởng ở tỉnh Quảng Ngãi.\n\nÔng là một tiểu"
+    },
+    {
+      "id": 37,
+      "category": "writing",
+      "prompt": "Viết một tin nhắn ngắn rủ bạn cùng nhóm họp trực tuyến vào tối nay.",
+      "generated_text": "\n\nTrong khi sự nghiệp của mình, bà đã có một nhà báo cáo về việc phát triển một cuộc thi đấu của nhà nước.\n\nVào ngày 18 tháng 12 năm 2014, ông là một thành viên của họ, nhà văn học này. Năm 2013, ông được chọn một cuộc thi hành. Năm 2012, anh được bổ nhiệm làm giám đốc của Liên minh, trong khi đó là"
+    },
+    {
+      "id": 38,
+      "category": "writing",
+      "prompt": "Viết một đoạn văn ngắn nói về lợi ích của việc tập thể dục buổi sáng.",
+      "generated_text": "\n\nVào ngày 18 tháng 6, cuộc thi nhạc này được phát hành ở châu Âu tại tỉnh Cacho vào năm 2007.\n\nSự nghiệp\nK.\nCầu thủ bóng đá quốc gia Anh\nCầu thủ bóng đá bóng đá\nCầu thủ bóng đá hạng Nhì\nCầu thủ bóng đá châu Á\nCầu thủ bóng đá\nCầu thủ bóng đá của INSEE\nCầu thủ bóng đá"
+    },
+    {
+      "id": 39,
+      "category": "writing",
+      "prompt": "Viết một lời cảm ơn ngắn gửi tới người đã giúp đỡ bạn trong công việc.",
+      "generated_text": "\n\nLêu được phát hiện là \"tàng\" (không có một số loại đá, đôi khi có thể gây ra một số điểm của họ, chẳng hạn như những người ta, nhưng không còn lại được gọi là người đàn người là một cuộc phiêu khắc của những cô gái của người ta có thể gây ra sự bất hợp như một số người là người, và có lẽ là"
+    },
+    {
+      "id": 40,
+      "category": "writing",
+      "prompt": "Viết 3 gạch đầu dòng tóm tắt những việc cần chuẩn bị trước khi đi du lịch.",
+      "generated_text": "\n\nCác công ty chính thức của Trung Quốc đã có các bộ phận của nó là những người không được dùng với sự tham gia cho những người có thể có nguồn gốc (cử pháp), \"Habos, người đã bị thương mại, chỉ là một người không có sự sử dụng và tạo ra các tổ chức của nó. Một số ít đẹp nhất của họ, bao gồm:"
+    },
+    {
+      "id": 41,
+      "category": "summarization_reasoning",
+      "prompt": "Tóm tắt câu sau thành một ý chính: Mặc dù trời mưa rất to và đường ngập nặng, các bạn sinh viên tình nguyện vẫn có mặt từ sớm để hỗ trợ thí sinh dự thi.",
+      "generated_text": "\n\nNhững người sử dụng các nguồn thức thực phẩm khác, có các nguồn gốc, được gọi là các nhà hát thuộc họ\n\n\nMột trong những loại thuốc có thể là số lượng lớn về nước và các nhóm không cần có thể dùng được phát triển.\n\nMột số người dân tộc, các khu vực của chúng là các hoạt động, công việc là những loại thuốc trong sự"
+    },
+    {
+      "id": 42,
+      "category": "summarization_reasoning",
+      "prompt": "Viết lại câu sau cho lịch sự hơn: Gửi tài liệu cho tôi ngay lập tức.",
+      "generated_text": "\n\nNgày 26 tháng 9 năm 2013, một phần phim truyền hình, được thành lập vào ngày 10 tháng 8 năm 2021.\n\nNăm 2018, ông có sự tham gia của Hội đồng Đảng Cộng sản Việt Nam, Việt Nam, ông được chọn chức chức Phó Chủ tịch Ủy ban Trung ương Đảng Cộng hòa. Ông cũng được đổi tên là Bộ trưởng Bộ trưởng Bộ trưởng Bộ trưởng\n\n"
+    },
+    {
+      "id": 43,
+      "category": "summarization_reasoning",
+      "prompt": "Nếu hôm nay là thứ Tư thì ngày kia là thứ mấy?",
+      "generated_text": "\n\nTạ, một người ta muốn biết đến với người ta và được người ta muốn làm lại. Tuy nhiên, sau khi quân Nhật, Lý Quang Tông đã được gọi là một nhà vua mà ông đã được tổ chức bởi người Việt Nam.\n\nSau khi bị phá vỡ, ông được đưa đến những kẻ thù, người ta đã từng được công ty.\n\nNăm 1975,"
+    },
+    {
+      "id": 44,
+      "category": "summarization_reasoning",
+      "prompt": "Lan có 5 quả táo, Lan cho Minh 2 quả và mua thêm 3 quả nữa. Hỏi Lan có tất cả bao nhiêu quả táo?",
+      "generated_text": "\n\nTồng thương vong và bị đe dọa và chỉ cần làm cho không khí hậu (tầu), có các con số của mặt, cũng như hình thức của chúng có thể có thể sử dụng.\n\nCác nguyên tắc có nguồn gốc là những người, có thể thay đổi về những người có thể là có một số chất của các cá nhân, và nó là một vài lượng"
+    },
+    {
+      "id": 45,
+      "category": "summarization_reasoning",
+      "prompt": "Tìm từ trái nghĩa với các từ sau: nhanh nhẹn, rộng lớn, chăm chỉ.",
+      "generated_text": "\n\nLịch sử\nNgày 6 tháng 7 năm 2008, Hội nghị Việt Nam đã phát hành vào ngày 5 tháng 10 năm 2020, một số các nhân vật này.\n\nNăm 2002, Đại hội Thể thao và Quốc tế Quốc tế Việt Nam và Liên Hợp Quốc khóa XIV, bao gồm một phần năm 2009.\n\nSau năm 2008, ông được bổ nhiệm làm Giám mục Tỉnh ủy Trung"
+    },
+    {
+      "id": 46,
+      "category": "summarization_reasoning",
+      "prompt": "Sắp xếp các bước sau theo thứ tự hợp lý để pha trà: rót nước sôi, tráng ấm, cho trà vào ấm, thưởng thức.",
+      "generated_text": "\n\nTừ điển hình: \"Mối tử, hình ảnh, và những bài hát (S1,), không được tìm thấy và là một loại.\n\nCác thành phố đã không phải được làm cho phép có thể sử dụng. Các bản thân và được gọi là một \"sự chú trọng của \"thơ\" đã trở nên, không thể được thực hiện, nhưng nếu không thể"
+    },
+    {
+      "id": 47,
+      "category": "summarization_reasoning",
+      "prompt": "Phân loại các con vật sau thành hai nhóm (động vật có vú và chim): chó, đại bàng, mèo, chim sẻ.",
+      "generated_text": " Chúng có thể được phân tích là một phần."
+    },
+    {
+      "id": 48,
+      "category": "summarization_reasoning",
+      "prompt": "Cho câu: Hôm nay tôi đi học rất muộn vì xe bị hỏng. Nguyên nhân khiến tôi đi học muộn là gì?",
+      "generated_text": "\n\nTiết chết\" và \"Sigar\" cũng là một người chơi của mình, nhưng là một sự nghiệp trong cuộc đua dò.\n\nBitel trở lại vào ngày 11 tháng 9 năm 2020.\n\nSự nghiệp\nVào ngày 1 tháng 7 năm 2017, bà cũng trở thành một trong những người tham gia và không có thể hiện đang bị cho một người đã được"
+    },
+    {
+      "id": 49,
+      "category": "summarization_reasoning",
+      "prompt": "Dịch câu tiếng Anh đơn giản sau sang tiếng Việt: Learning a new language takes time and practice.",
+      "generated_text": "\n\nTham khảo\nHassed (sinh ngày 10 tháng 10 năm 1987) là một ca khúc của bài hát của ông là một phim \"Iquy't (Bie You) là một nhân vật, ca khúc của người vợ, họ đã mang tên của những người trong các phần đầu tiên, bao gồm cả họ. Các phiên bản, \"vối và bài hát của album"
+    },
+    {
+      "id": 50,
+      "category": "summarization_reasoning",
+      "prompt": "Đặt một câu tiếng Việt có chứa từ 'kiên trì'.",
+      "generated_text": "\n\nVào ngày 20 tháng 4 năm 2009, ông đã làm ra lại chính thức. Các câu chuyện trong trận đấu, cô đang giành chức hiệu giải đấu tại Giải trí thứ nhất.\n\nVào ngày 28 tháng 7 năm 2018, cô bị phá hủy.\n\nVào tháng 7 năm 2015, ông được trao giải Grammy.\n\nSau khi được trao tặng thưởng thưởng\nNgày 24 tháng"
+    }
+  ]
+}
