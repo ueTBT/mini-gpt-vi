@@ -1,0 +1,321 @@
+{
+  "cau_hinh": {
+    "model_type": "gpt",
+    "checkpoint": "/kaggle/input/datasets/tbt326/mini-gpt-vi-checkpoint/gpt_20m_ckpt_best.pt",
+    "tokenizer_path": "/kaggle/input/datasets/nxb1102/mini-gpt-vi-data/tokenizer.json",
+    "prompts_path": "src/eval/eval_prompts.json",
+    "max_new_tokens": 80,
+    "temperature": 0.8,
+    "top_k": 40,
+    "top_p": 0.9,
+    "seed": 42,
+    "dry_run": false
+  },
+  "text_metrics": {
+    "distinct_1": 0.2842,
+    "distinct_2": 0.6553,
+    "rep_4": 0.1174
+  },
+  "samples": [
+    {
+      "id": 1,
+      "category": "continuation",
+      "prompt": "Ngày xửa ngày xưa, ở một ngôi làng nhỏ ven sông có",
+      "generated_text": " người ở gọi là sông Tròn. Từ đó, làng được coi là một trong những làng quê truyền thống ở miền Tây Bắc Việt Nam, nơi mà người ta thường gọi là làng Đâu.\n\nLàng nghề truyền thống\nLàng nghề của người dân làng Đâu là làng chài được trồng nhiều nhất. Làng nghề này có thể kể tới như nghề nuôi, nghề phụ, nghề chài,"
+    },
+    {
+      "id": 2,
+      "category": "continuation",
+      "prompt": "Sáng hôm nay trời Hà Nội se lạnh, từng cơn gió mùa thu",
+      "generated_text": ", gió mạnh, mưa nhiều, mưa to.\n\nĐỉnh âm lịch\nCác sáng tác của Nguyễn Bá Thế có tác phẩm \"Hát thiên tứ\", có nhiều câu chuyện về những người nông dân giàu có và giàu có ở Hà Nội. Ông có thể kể đến như:\n\nTham khảo\nTrần Quốc Khánh (2007), \"Nguyễn Bá Thế, Hà Nội hồi ký\", Nhà"
+    },
+    {
+      "id": 3,
+      "category": "continuation",
+      "prompt": "Trí tuệ nhân tạo đang thay đổi cách con người làm việc bằng cách",
+      "generated_text": " tiếp tục làm việc. Những con người làm việc như vậy bao gồm cả những người làm việc trong nhà máy.\n\nNhững con người có khả năng sống sót trong thời kỳ đó, thường là những người có khả năng sống sót trong nhà máy, các công việc này có thể làm việc tốt hơn. Những con người làm việc này được gọi là \"sống\" (sống) hoặc"
+    },
+    {
+      "id": 4,
+      "category": "continuation",
+      "prompt": "Trong lịch sử dựng nước và giữ nước của dân tộc Việt Nam,",
+      "generated_text": " nền kinh tế phát triển thịnh vượng với nền kinh tế phát triển và các nước phát triển ở vùng nhiệt đới của đất nước, nền kinh tế phát triển mạnh, nền kinh tế phát triển mạnh, phát triển mạnh, phát triển bền vững, đa dạng sinh học, nền kinh tế phát triển mạnh, công nghiệp, xây dựng và phát triển, phát triển kinh tế phát triển và phát triển kinh"
+    },
+    {
+      "id": 5,
+      "category": "continuation",
+      "prompt": "Khi bước vào phòng thi, Nam hít một hơi thật sâu và",
+      "generated_text": " có thể bị các thành viên khác trong nhóm.\n\nTrong khoảng thời gian này, người ta thường dùng thuốc kháng sinh để điều trị.\n\nPhẫu thuật sinh lý\nSau khi điều trị, Nam châm chích có thể được dùng trong các nghiên cứu. Sau khi điều trị, Nam châm chích đã được dùng để điều trị chứng đau đầu, sau khi điều trị, Nam châm chích"
+    },
+    {
+      "id": 6,
+      "category": "continuation",
+      "prompt": "Bóng đá là môn thể thao vua bởi vì nó mang lại",
+      "generated_text": " hiệu quả cho việc sử dụng bóng đá và bóng đá cho những người tham gia bóng đá. Trong khi đó, bóng đá được xếp loại ở một số hạng đấu cao hơn (ví dụ như giải vô địch bóng đá thế giới 1999) và ở một số hạng đấu thấp hơn (ví dụ như giải vô địch bóng đá thế giới 1999). Một trong những môn thể thao phổ biến nhất là bóng"
+    },
+    {
+      "id": 7,
+      "category": "continuation",
+      "prompt": "Sau nhiều giờ đi bộ trong rừng sâu, nhóm thám hiểm bất ngờ phát hiện",
+      "generated_text": " ra nó, và đã tiến hành một cuộc săn lùng.\n\nTại Vườn quốc gia Yugganu, nhóm thám hiểm của hải quân đã xuất hiện tại khu vực của Vườn quốc gia Yugganu, nơi nó xuất hiện một số con tàu trong vườn quốc gia Yugganu, nơi nó bị tấn công bởi một máy bay trinh sát chiến đấu của đối phương. Vào ngày"
+    },
+    {
+      "id": 8,
+      "category": "continuation",
+      "prompt": "Mỗi dịp Tết đến xuân về, gia đình tôi lại quây quần bên nhau để",
+      "generated_text": " cúng tế, lễ hội trong đời.\n\nThời gian:\nLễ hội Tết, Tết là Tết được tổ chức hàng năm trong tuần. Các dịp lễ hội Tết được tổ chức hàng năm. Thời gian:\n\nLễ hội Tết là lễ hội hàng năm được tổ chức hằng năm.\nLễ hội Tết có một buổi lễ lớn để làm lễ hội Tết với những người dân trong xã hội"
+    },
+    {
+      "id": 9,
+      "category": "continuation",
+      "prompt": "Việc đọc sách mỗi ngày giúp mở rộng kiến thức và",
+      "generated_text": " tư duy kinh tế.\n\nCác nhà nghiên cứu và nhà nghiên cứu về các vấn đề kinh tế, bao gồm các tác động tiêu cực trong việc phát triển một nền kinh tế mới và một cuộc sống mới. Các nhà khoa học có liên quan đến việc sử dụng các khái niệm mới. Các nhà khoa học cũng đã chỉ ra các vấn đề như \"trại bách khoa\" để đạt"
+    },
+    {
+      "id": 10,
+      "category": "continuation",
+      "prompt": "Chiếc tàu hỏa từ từ rời sân ga, để lại phía sau",
+      "generated_text": ", có thêm một vài chiếc khác.\n\nTàu hỏa từ Ga Yong-eun ngày nay\nTàu hỏa từ Ga Yong-eun\nTàu hỏa từ Ga Yong-eun\nTàu hỏa từ Ga Yong-eun ngày nay\nTàu hỏa từ Ga Yong-eun ngày nay\nTàu hỏa từ Ga Yong-eun\nTàu hỏa từ Ga Yong-eun\nTàu"
+    },
+    {
+      "id": 11,
+      "category": "qa",
+      "prompt": "Thủ đô của Việt Nam là thành phố nào?",
+      "generated_text": "\n\nThành phố có 2 đường phố chính:\nThành phố trực thuộc trung ương gồm 2 tuyến, 3 tuyến giao thông với Trung Quốc.\nThành phố có 3 tuyến:\nCác tuyến đường chính:\nThành phố trực thuộc trung ương:\nThành phố trực thuộc trung ương gồm 4 tuyến:\nCác tuyến đường chính:\nThành phố trực thuộc trung ương:\nCác tuyến đường chính"
+    },
+    {
+      "id": 12,
+      "category": "qa",
+      "prompt": "Một năm có bao nhiêu tháng và bao nhiêu ngày?",
+      "generated_text": " (từ ngày 6 tháng 6 đến ngày 7 tháng 6 năm 2023).\n\nNgày 31 tháng 12 năm 2022, Quốc hội đã ban hành Nghị quyết số 23/NQ-HĐND về việc:\nSáp nhập 2 ấp: An Phú và ấp Bình Thuận thành ấp Bình Thuận\nSáp nhập 2 ấp Bình Thuận và ấp Bình Thuận thành ấp Bình Thuận thành ấp Bình Thuận\nSáp nhập 2 ấp"
+    },
+    {
+      "id": 13,
+      "category": "qa",
+      "prompt": "Vì sao bầu trời ban ngày thường có màu xanh lam?",
+      "generated_text": " Vì sao không có màu trắng thì có màu trắng, không có màu xanh lá cây.\n\nDải xanh là một trong những loại thực vật có hoa văn, được cho là có nguồn gốc từ vùng núi nhiệt đới Trung Phi, nơi có nhiều loài cây.\n\nCây thảo thân thảo của một số loài thực vật thân thảo thường xanh, lá cây hoặc cây bụi.\n\nMô"
+    },
+    {
+      "id": 14,
+      "category": "qa",
+      "prompt": "Nước sôi ở nhiệt độ bao nhiêu độ C trong điều kiện bình thường?",
+      "generated_text": "\n\nTheo truyền thống thì nhiệt độ trung bình hằng năm là khoảng 2 °C (25 °F) và nhiệt độ trung bình hằng năm là 1 °C (1 °F) vào năm sau. Nhiệt độ trung bình hàng năm là khoảng 4 °C (1 °F) và nhiệt độ trung bình là 3 °C (0 °F). Nhiệt độ trung bình hàng năm là 10"
+    },
+    {
+      "id": 15,
+      "category": "qa",
+      "prompt": "Kể tên ba món ăn truyền thống nổi tiếng của Việt Nam.",
+      "generated_text": "\n\nTừ \"Nuôi\" (Chan)\nNuôi, con gái là một món thịt lợn, thường là một món ăn phổ biến trong thời kỳ này.\nNuôi lợn, thịt lợn, thịt lợn, lợn, heo, heo, lợn, cá, gà, lợn, bò.\nNuôi heo, heo, thịt bò, lợn, lợn.\nNuôi heo"
+    },
+    {
+      "id": 16,
+      "category": "qa",
+      "prompt": "Hệ Mặt Trời có bao nhiêu hành tinh? Kể tên ba hành tinh gần Mặt Trời nhất.",
+      "generated_text": "\n\nHệ Mặt Trời được đặt tên theo tên của một nhà thiên văn học người Mỹ gốc Phi."
+    },
+    {
+      "id": 17,
+      "category": "qa",
+      "prompt": "Làm thế nào để giữ gìn sức khỏe tốt mỗi ngày?",
+      "generated_text": "\n\nLệnh ngừng bắn\nLệnh ngừng bắn có thể được sử dụng như là một nguyên nhân của sự thay đổi sức khỏe, không có khả năng chống lại các cơn đau và đau nhức đầu.\n\nLệnh ngừng bắn có thể được điều trị bằng cách sử dụng phương pháp điều trị bệnh đau đầu.\n\nThuốc này có thể được sử dụng để điều trị bệnh đau đầu"
+    },
+    {
+      "id": 18,
+      "category": "qa",
+      "prompt": "Sông nào dài nhất ở Việt Nam?",
+      "generated_text": "\n\nĐịa lý\nXã Kim Long nằm ở phía nam huyện Kim Bảng, có vị trí địa lý:\nPhía đông giáp xã Kim Bình\nPhía tây giáp xã Kim Tân\nPhía nam giáp xã Kim Tân\nPhía bắc giáp xã Kim Tân.\n\nXã Kim Long có diện tích 10,97 km², dân số năm 2019 là 8.737 người, mật độ dân số"
+    },
+    {
+      "id": 19,
+      "category": "qa",
+      "prompt": "Mùa đông ở miền Bắc Việt Nam thường có đặc điểm thời tiết gì?",
+      "generated_text": "\n\nNăm 2008, ông cho ra mắt album phòng thu thứ hai của mình, \"Say Up\", phát hành album phòng thu thứ ba của mình, \"Where You Love Me\" (2010), với nhạc nền của \"Where You Love Me\", một bài hát của \"Say Up\" được phát hành vào ngày 21 tháng 5 năm 2010.\n\nNăm 2008, ông cho"
+    },
+    {
+      "id": 20,
+      "category": "qa",
+      "prompt": "Cây xanh có vai trò gì đối với môi trường sống của con người?",
+      "generated_text": "\n\nHiện tượng này đang trong quá trình nghiên cứu và phát triển và phát triển một số công trình khoa học đã được thực hiện tại Viện Hàn lâm Khoa học quốc gia Hoa Kỳ và Viện Hàn lâm Khoa học Hoa Kỳ.\n\nLịch sử\nNăm 1999, nhà khoa học người Mỹ gốc Pháp Pierre Delano, người đầu tiên công bố một bản thảo của cuốn sách \"The Witch"
+    },
+    {
+      "id": 21,
+      "category": "explanation",
+      "prompt": "Giải thích ngắn gọn khái niệm học máy (Machine Learning) là gì.",
+      "generated_text": "\n\nNhững tác phẩm\nNhững tác phẩm của ông được biết đến nhiều nhất trong lịch sử khoa học máy tính, và ông cũng là một trong những tác giả nổi tiếng nhất về sự phát triển của các mô hình và các công nghệ máy tính, bao gồm cả kỹ thuật. Những tác phẩm này đã được nhiều người biết đến như là một tác phẩm nổi bật trong sự phát triển của các"
+    },
+    {
+      "id": 22,
+      "category": "explanation",
+      "prompt": "Hiệu ứng nhà kính là gì và nó gây ra hậu quả gì?",
+      "generated_text": "\n\nXem thêm\nDanh sách các tàu ngầm và tàu ngầm của Hải quân Hoa Kỳ\nTàu ngầm trong Chiến tranh Lạnh\nDanh sách các tàu ngầm của Hải quân Hoa Kỳ\n\nTàu ngầm trong Chiến tranh Việt Nam\nTàu ngầm trong Chiến tranh Việt Nam"
+    },
+    {
+      "id": 23,
+      "category": "explanation",
+      "prompt": "Giải thích sự khác nhau giữa phần cứng và phần mềm máy tính.",
+      "generated_text": "\n\nPhân loại\nSửa đổi dữ liệu có thể được phân loại như sau:\nSửa đổi dữ liệu có thể được phân loại dựa trên các tiêu chuẩn trong việc phân loại dữ liệu trong máy tính.\nSửa đổi dữ liệu có thể được phân loại dựa trên dữ liệu của các bộ phận và cơ chế để phân loại dữ liệu mà không cần phân loại dữ liệu để phân"
+    },
+    {
+      "id": 24,
+      "category": "explanation",
+      "prompt": "Tại sao chúng ta cần phải ngủ đủ giấc mỗi đêm?",
+      "generated_text": "\n\nVì thế, chúng ta cần phải ngủ với những giấc mơ và những giấc mơ khác. Có một thời gian ngắn không lâu sau khi giấc ngủ và các triệu chứng khác.\n\nKhi giấc ngủ trở nên quá quan trọng vì chúng ta thấy giấc ngủ và giấc ngủ của chúng ta.\n\nNhững giấc mơ của giấc ngủ và giấc ngủ của chúng ta thường được cho là nằm trong"
+    },
+    {
+      "id": 25,
+      "category": "explanation",
+      "prompt": "Lạm phát trong kinh tế có nghĩa là gì?",
+      "generated_text": "\n\nTrong kinh tế có nghĩa là nếu ta có thể dùng một công cụ để làm việc, thì việc làm việc đó sẽ khiến chúng ta phải tạo ra một phần trong tổng thể, và nếu ta có thể thực hiện những công việc đó.\n\nLý thuyết kinh tế có thể được coi là một trong những cơ sở của kinh tế học và kinh tế học vĩ mô. Lý thuyết kinh"
+    },
+    {
+      "id": 26,
+      "category": "explanation",
+      "prompt": "Giải thích ngắn gọn quá trình quang hợp ở thực vật.",
+      "generated_text": " Trong số đó có các loài cá, cá, cá, và cá, cũng có những loài cá, nhưng trong một số trường hợp, cá có thể được tìm thấy ở các vùng nước ngọt và nhiệt độ tương đối thấp.\n\nChúng thường sống trong các vùng nước ngọt, thường trú ẩn trong các vũng nước ngọt. Các loài cá biển hiếm khi sống ở vùng nước ngọt, trong các"
+    },
+    {
+      "id": 27,
+      "category": "explanation",
+      "prompt": "Internet hoạt động như thế nào một cách đơn giản nhất?",
+      "generated_text": " Có thể là một loạt các tập hợp dữ liệu được thực hiện bởi người dùng có thể cung cấp dữ liệu khác nhau. Tuy nhiên, nếu không có dữ liệu như thế nào thì dữ liệu được cung cấp và có thể được thực hiện bằng cách sử dụng các tập hợp dữ liệu trong mạng.\n\nCác chương trình tìm kiếm thường được sử dụng để tìm kiếm hoặc truy cập vào máy tính"
+    },
+    {
+      "id": 28,
+      "category": "explanation",
+      "prompt": "Tại sao cần phải phân loại rác thải sinh hoạt?",
+      "generated_text": "\n\nMật độ nước thải là một trong những nguyên nhân quan trọng của quá trình trao đổi chất thải thông qua việc làm và thay đổi nước thải. Nước thải có thể được xử lý bởi một số công nghệ nhất định và thường được xử lý bằng cách sử dụng các phương pháp xử lý chất thải sinh hoạt. Việc xử lý chất thải sinh hoạt là một yếu tố quan trọng của sự"
+    },
+    {
+      "id": 29,
+      "category": "explanation",
+      "prompt": "Thuật toán trong lập trình là gì? Cho một ví dụ đơn giản.",
+      "generated_text": "\n\nTrong thực tế, các ví dụ đơn giản là\n\nTrong thực tế, một ví dụ đơn giản là một ví dụ đơn giản là một ví dụ đơn giản.\n\nVí dụ đơn giản là một ví dụ đơn giản là một ví dụ đơn giản. Ví dụ đơn giản là một ví dụ đơn giản là một ví dụ đơn giản cho một ví dụ đơn giản là một ví"
+    },
+    {
+      "id": 30,
+      "category": "explanation",
+      "prompt": "Giải thích ý nghĩa của câu tục ngữ: Có công mài sắt, có ngày nên kim.",
+      "generated_text": "\n\nVí dụ về từ ngữ được sử dụng để chỉ đến các từ mượn trong tiếng Việt.\n\nVí dụ về từ ngữ được dùng để chỉ những từ mượn trong tiếng Việt. Ví dụ:\n\nTiếng Việt thường được dùng để chỉ tới từ mượn trong tiếng Việt, có nghĩa là \"lời bỏ\", có thể dùng để chỉ tới từ mượn hay \"lời bỏ\", \""
+    },
+    {
+      "id": 31,
+      "category": "writing",
+      "prompt": "Viết một đoạn văn ngắn (3-4 câu) giới thiệu về quê hương của bạn.",
+      "generated_text": "\n\nNgày 28 tháng 11 năm 2018, Nguyễn Thị Ngọc Anh được gửi đi du học ở Pháp, và vào ngày 24 tháng 12 năm 2019, ông được kết nạp vào Đảng Cộng sản Việt Nam.\n\nNgười họ Nguyễn tại Việt Nam\nĐại biểu Quốc hội Việt Nam khóa XIV Hà Nội\nĐại biểu Quốc hội Việt Nam khóa XIV Hà Nội\nĐảng viên Đảng Cộng sản Việt Nam\n"
+    },
+    {
+      "id": 32,
+      "category": "writing",
+      "prompt": "Viết một email ngắn xin phép giảng viên nghỉ học một buổi vì lý do sức khỏe.",
+      "generated_text": " Một số bạn bè của anh ấy nói rằng việc này có thể được thực hiện để trả tiền cho các công ty khác và các nhà quản lý công ty.\n\nVào tháng 7 năm 2008, một cuộc thăm dò trên báo chí vào ngày 8 tháng 7 năm 2009 đã được tiến hành tại Washington D.C. để thảo luận về việc có một chương trình giáo dục tiểu học tại Trường trung"
+    },
+    {
+      "id": 33,
+      "category": "writing",
+      "prompt": "Viết một lời chúc mừng sinh nhật ngắn gọn và ý nghĩa gửi bạn thân.",
+      "generated_text": "\n\nBảy ngày sau, cô cho biết: \"Tôi nghĩ rằng mình đã từng nói về một cô gái tốt bụng, và tôi nghĩ rằng mình sẽ có một đứa con gái tốt bụng tốt bụng tốt nhất\". Sau khi nghe tin, cô cho biết cô chỉ biết mẹ mình đã nhận ra cô, người mà cô đã nhận được tiền từ cha mình. Cô nói: \"Tôi nghĩ nó"
+    },
+    {
+      "id": 34,
+      "category": "writing",
+      "prompt": "Viết một đoạn văn ngắn mô tả một ngày cuối tuần lý tưởng.",
+      "generated_text": " Ông nhận định rằng, một bài thơ như là một sự sáng tạo tuyệt vời của một sự sáng tạo của con người trong thời đại của ông, \"sự sáng tạo của một cái bóng và sự sáng tạo của một cái bóng, những con người như thế nào, một con người có thể làm cho cái bóng, và sự sáng tạo của chúng, một sự sáng tạo có thể được đặt lên"
+    },
+    {
+      "id": 35,
+      "category": "writing",
+      "prompt": "Viết 3 lời khuyên giúp sinh viên quản lý thời gian hiệu quả hơn.",
+      "generated_text": "\n\nDàn diễn viên chính xuất sắc nhất\nNgười mẫu Hồng Kông\nNhân vật còn sống"
+    },
+    {
+      "id": 36,
+      "category": "writing",
+      "prompt": "Viết một đoạn quảng cáo ngắn giới thiệu một quán cà phê yên tĩnh.",
+      "generated_text": "\n\nTrong những năm 1960, cô đã biểu diễn trong một bộ phim truyền hình về tình yêu của mình. Cô đã trình diễn \"Freedom\", một bộ phim truyền hình của Mỹ năm 1963 và một lần nữa trong bộ phim truyền hình của cô. Cô cũng đã trình diễn một số bản phối lại của bài hát.\n\nNăm 1964, cô đã biểu diễn một bản phối lại"
+    },
+    {
+      "id": 37,
+      "category": "writing",
+      "prompt": "Viết một tin nhắn ngắn rủ bạn cùng nhóm họp trực tuyến vào tối nay.",
+      "generated_text": "\n\nVào ngày 7 tháng 1, trong một bài phát biểu trên Instagram, nhà phát triển của Facebook gọi điện thoại là \"trò chơi\" và nói rằng \"các cuộc gọi truyền hình của người hâm mộ bạn có thể được tổ chức trên các phương tiện truyền thông xã hội và truyền thông xã hội, bao gồm cả các tổ chức xã hội và xã hội khác nhau. Trong một cuộc"
+    },
+    {
+      "id": 38,
+      "category": "writing",
+      "prompt": "Viết một đoạn văn ngắn nói về lợi ích của việc tập thể dục buổi sáng.",
+      "generated_text": " Từ năm 2012, ông đã viết những cuốn tiểu thuyết kinh điển.\n\nÔng mất ngày 4 tháng 5 năm 2009, thọ 76 tuổi.\n\nTác phẩm\nDị truyện và phim ngắn\nTiểu thuyết năm 1988"
+    },
+    {
+      "id": 39,
+      "category": "writing",
+      "prompt": "Viết một lời cảm ơn ngắn gửi tới người đã giúp đỡ bạn trong công việc.",
+      "generated_text": " Họ đã viết bài thơ này với một bài thơ khác là bài hát \"Dream\" (bản nhạc của \"Dream\") của nhóm. Bài thơ cũng đã trở thành một bản nhạc pop của các nhà phê bình âm nhạc."
+    },
+    {
+      "id": 40,
+      "category": "writing",
+      "prompt": "Viết 3 gạch đầu dòng tóm tắt những việc cần chuẩn bị trước khi đi du lịch.",
+      "generated_text": "\n\nCác công cụ của con người có thể được coi là các nhà văn hoặc các tác giả của nhiều tác phẩm văn học. Trong số những người sáng lập ra văn học, các nhà văn là những người đã sáng lập ra văn học phương Tây. Các nhà văn hiện nay là các nhà văn, nhà văn và nhà văn học phương Tây, hoặc các nhà văn. Những người sáng lập"
+    },
+    {
+      "id": 41,
+      "category": "summarization_reasoning",
+      "prompt": "Tóm tắt câu sau thành một ý chính: Mặc dù trời mưa rất to và đường ngập nặng, các bạn sinh viên tình nguyện vẫn có mặt từ sớm để hỗ trợ thí sinh dự thi.",
+      "generated_text": "\n\nCác bài hát đã được phát hành\nĐĩa CD tại Mỹ\n\"Here You\" (bản tiếng Anh) – 3:00\n\nĐĩa CD tại Mỹ\n\"Here You\" (bản tiếng Anh) – 4:00\n\"Here You\" (bản tiếng Anh) – 3:00\n\"Here You\" (bản tiếng Anh) – 4:00"
+    },
+    {
+      "id": 42,
+      "category": "summarization_reasoning",
+      "prompt": "Viết lại câu sau cho lịch sự hơn: Gửi tài liệu cho tôi ngay lập tức.",
+      "generated_text": " Khi tôi thấy tôi cảm thấy không thể nói chuyện với tôi và tôi đã nói chuyện với tôi. Và tôi không nói chuyện với tôi nữa.\n\nCâu chuyện kể về cuộc sống của tôi, \"Người Mỹ gốc Phi da màu da màu da cam (Latinant), một cuộc sống của tôi (Latinant). Bạn có thể nói chuyện với tôi, \"Tôi sẽ không có người"
+    },
+    {
+      "id": 43,
+      "category": "summarization_reasoning",
+      "prompt": "Nếu hôm nay là thứ Tư thì ngày kia là thứ mấy?",
+      "generated_text": "\n\nThứ 3, ngày 2 tháng 3, sau khi ông đã tới nhà của ông, ông đã xin lỗi chính sự. Ông nói rằng ông có thể nhận được điều đó. Ông cũng có thể xin lỗi chính sự về việc này.\n\nNgày 2 tháng 3, ông qua đời, thọ 78 tuổi.\n\nSau khi ông qua đời, thọ 76 tuổi.\n\nSinh năm"
+    },
+    {
+      "id": 44,
+      "category": "summarization_reasoning",
+      "prompt": "Lan có 5 quả táo, Lan cho Minh 2 quả và mua thêm 3 quả nữa. Hỏi Lan có tất cả bao nhiêu quả táo?",
+      "generated_text": "\n\nNgày 2 tháng 5, Nguyễn Văn Thiệu cho biết: \"Mưa anh có hai quả táo, sau đó không có quả táo\" ở phía bên trái của cầu thang chính là quả táo ở phía bên trái.\n\nTại buổi họp báo, anh đã nói \"Hiếu Dũng\" là người đã được hỏi: \"Nâng lên một quả táo mà anh có thể nghe được,"
+    },
+    {
+      "id": 45,
+      "category": "summarization_reasoning",
+      "prompt": "Tìm từ trái nghĩa với các từ sau: nhanh nhẹn, rộng lớn, chăm chỉ.",
+      "generated_text": "\n\nCâu hỏi\nCâu hỏi là giải pháp cho một câu hỏi. Câu trả lời đúng, và câu hỏi thường được thực hiện trong một câu hỏi. Câu trả lời đúng.\nCâu hỏi được thực hiện bằng cách sử dụng câu hỏi này. Câu hỏi được thực hiện trên câu trả lời đúng.\nCâu trả lời đúng, câu trả lời đúng, câu trả lời đúng, câu trả"
+    },
+    {
+      "id": 46,
+      "category": "summarization_reasoning",
+      "prompt": "Sắp xếp các bước sau theo thứ tự hợp lý để pha trà: rót nước sôi, tráng ấm, cho trà vào ấm, thưởng thức.",
+      "generated_text": " Các hình thức trà đặc biệt không có vị ngọt, được sử dụng trong nhiều loại trà đặc biệt, không có vị ngọt hay ngọt như trà trộn lẫn với trà trộn lẫn với trà trộn lẫn với trà trộn lẫn với trà trộn lẫn với trà trộn lẫn.\n\nVề cơ bản, trà trộn với trà trộn lẫn với trà trộn lẫn với trà trộn lẫn với trà trộn lẫn với trà trộn lẫn"
+    },
+    {
+      "id": 47,
+      "category": "summarization_reasoning",
+      "prompt": "Phân loại các con vật sau thành hai nhóm (động vật có vú và chim): chó, đại bàng, mèo, chim sẻ.",
+      "generated_text": "\n\nPhân loại học\nPhân loại học theo phân loại của Bộ Gặm nhấm. Phân loại học của bộ này gồm có:\n\nHọ Gặm nhấm\nPhân loại học của bộ Gặm nhấm"
+    },
+    {
+      "id": 48,
+      "category": "summarization_reasoning",
+      "prompt": "Cho câu: Hôm nay tôi đi học rất muộn vì xe bị hỏng. Nguyên nhân khiến tôi đi học muộn là gì?",
+      "generated_text": " Có lẽ tôi thấy cậu bé có một người em gái rất trẻ. Có lẽ, tôi cũng không biết gì đến anh ấy mà tôi biết. Tôi không biết một người bạn của tôi, tôi chỉ biết rằng cậu bé vẫn là người mẫu và họ đã ở với nhau. Nhưng tôi đã ở đâu, tôi thấy cô bé chỉ biết một mình. Tôi đã đi học nhiều năm. Tôi nghĩ rằng"
+    },
+    {
+      "id": 49,
+      "category": "summarization_reasoning",
+      "prompt": "Dịch câu tiếng Anh đơn giản sau sang tiếng Việt: Learning a new language takes time and practice.",
+      "generated_text": "\n\nLibrary: The Rise of the United States, and the United States.\n\nLiên kết ngoài\nWebsite chính thức của United States\nAmerican National Geographic Society for United States\n\nSinh năm 1971\nNhân vật còn sống\nNgười Mỹ gốc Việt\nNữ diễn viên điện ảnh Mỹ\nNgười Mỹ gốc Việt Nam"
+    },
+    {
+      "id": 50,
+      "category": "summarization_reasoning",
+      "prompt": "Đặt một câu tiếng Việt có chứa từ 'kiên trì'.",
+      "generated_text": "\n\nCác nhà nghiên cứu và các tác giả đã nhận ra rằng các học giả của họ đã đặt câu hỏi về các hành vi sai trái và bất kỳ hành vi sai trái nào khác ngoài việc điều tra, nhưng không được giải thích. Một ví dụ cho các tác giả đã đặt câu hỏi về sự sai trái có thể được đặt ra cho rằng một hành vi sai trái có thể được thực"
+    }
+  ]
+}
