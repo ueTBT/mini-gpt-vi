@@ -21,7 +21,7 @@ CONFIGS_DIR = REPO_ROOT / "configs"
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from src.models.gpt import GPT, GPTConfig
+from src.models.gpt import GPT, GPTConfig, load_gpt_from_checkpoint
 
 
 def _make_tiny_config(**overrides: object) -> GPTConfig:
@@ -566,3 +566,51 @@ def test_predict_next_token_probs() -> None:
         greedy_indices[:, 0],
         model.generate(prompt, max_new_tokens=1, temperature=0.0)[:, -1],
     )
+
+
+def test_load_gpt_from_checkpoint_for_sft(tmp_path: Path) -> None:
+    """Kiểm chứng load_gpt_from_checkpoint tương thích trực tiếp với hợp đồng SFT của A."""
+    torch.manual_seed(42)
+    cfg = _make_tiny_config(vocab_size=64, block_size=16, n_layer=2, n_head=4, n_embd=128, dropout=0.0)
+    src_model = GPT(cfg)
+    src_model.eval()
+    sample_idx = torch.randint(0, cfg.vocab_size, (2, 8))
+    with torch.no_grad():
+        expected_logits, _ = src_model(sample_idx)
+
+    # Case 1: Checkpoint Pre-train của B kèm vỏ module._orig_mod.
+    prefixed_sd = {f"module._orig_mod.{k}": v for k, v in src_model.state_dict().items()}
+    ckpt_b = tmp_path / "ckpt_best.pt"
+    torch.save({"config": cfg.to_dict(), "model_state_dict": prefixed_sd}, ckpt_b)
+
+    loaded_b = load_gpt_from_checkpoint(checkpoint_path=ckpt_b, map_location=torch.device("cpu"))
+    loaded_b.eval()
+    assert loaded_b.config == cfg
+    with torch.no_grad():
+        logits_b, _ = loaded_b(sample_idx)
+    assert torch.allclose(logits_b, expected_logits, atol=1e-6, rtol=1e-6)
+
+    # Case 2: Checkpoint SFT resume của A (model_config chỉ lưu model_import -> tự suy luận config)
+    ckpt_sft = tmp_path / "ckpt_sft_last.pt"
+    torch.save(
+        {
+            "model_config": {"model_import": "src.models.gpt:load_gpt_from_checkpoint"},
+            "model_state_dict": src_model.state_dict(),
+        },
+        ckpt_sft,
+    )
+    loaded_sft = load_gpt_from_checkpoint(
+        checkpoint_path=ckpt_sft, map_location=torch.device("cpu")
+    )
+    loaded_sft.eval()
+    assert loaded_sft.config.n_layer == 2
+    assert loaded_sft.config.n_head == 4
+    assert loaded_sft.config.n_embd == 128
+    with torch.no_grad():
+        logits_sft, _ = loaded_sft(sample_idx)
+    assert torch.allclose(logits_sft, expected_logits, atol=1e-6, rtol=1e-6)
+
+    # Case 3: Đường dẫn không tồn tại phải ném FileNotFoundError
+    with pytest.raises(FileNotFoundError, match="Không tìm thấy checkpoint"):
+        load_gpt_from_checkpoint(checkpoint_path=tmp_path / "missing.pt")
+

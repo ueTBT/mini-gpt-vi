@@ -23,6 +23,7 @@ __all__ = [
     "CausalSelfAttention",
     "GPTConfig",
     "TransformerBlock",
+    "load_gpt_from_checkpoint",
 ]
 
 
@@ -720,3 +721,138 @@ class GPT(nn.Module):
             self.train(was_training)
 
         return out
+
+
+_STANDARD_HEADS_BY_EMBD = {
+    128: 4,
+    192: 6,
+    256: 8,
+    384: 6,
+}
+
+
+def _strip_checkpoint_prefixes(state_dict: dict[str, Any]) -> dict[str, Any]:
+    """Gỡ bỏ tiền tố ``module.`` và ``_orig_mod.`` ở mọi cấp trong ``state_dict``."""
+    cleaned: dict[str, Any] = {}
+    for key, value in state_dict.items():
+        new_key = key
+        while new_key.startswith(("module.", "_orig_mod.")):
+            if new_key.startswith("module."):
+                new_key = new_key[len("module.") :]
+            elif new_key.startswith("_orig_mod."):
+                new_key = new_key[len("_orig_mod.") :]
+        cleaned[new_key] = value
+    return cleaned
+
+
+def _coerce_gpt_config(raw_cfg: GPTConfig | dict[str, Any]) -> GPTConfig:
+    """Chuẩn hóa ``GPTConfig`` từ dict checkpoint (hỗ trợ ánh xạ ``d_model`` -> ``n_embd``)."""
+    if isinstance(raw_cfg, GPTConfig):
+        return raw_cfg
+    normalized = dict(raw_cfg)
+    if "d_model" in normalized and "n_embd" not in normalized:
+        normalized["n_embd"] = normalized["d_model"]
+    valid_keys = {f.name for f in fields(GPTConfig)}
+    filtered = {k: v for k, v in normalized.items() if k in valid_keys}
+    return GPTConfig(**filtered)
+
+
+def _infer_config_from_state_dict(state_dict: dict[str, Any]) -> GPTConfig:
+    """Suy luận ``GPTConfig`` trực tiếp từ kích thước tensor trong ``state_dict``."""
+    if "wte.weight" not in state_dict or "wpe.weight" not in state_dict:
+        raise ValueError(
+            "Checkpoint thiếu 'wte.weight' hoặc 'wpe.weight' nên không thể suy luận GPTConfig."
+        )
+    vocab_size, n_embd = (int(dim) for dim in state_dict["wte.weight"].shape)
+    block_size = int(state_dict["wpe.weight"].shape[0])
+
+    block_indices = [
+        int(parts[1])
+        for key in state_dict
+        if (parts := key.split("."))
+        and len(parts) >= 4
+        and parts[0] == "blocks"
+        and parts[1].isdigit()
+        and parts[2] == "attn"
+    ]
+    if not block_indices:
+        raise ValueError("Không xác định được n_layer từ state_dict GPT.")
+    n_layer = max(block_indices) + 1
+
+    bias = "blocks.0.ln_1.bias" in state_dict
+    if n_embd in _STANDARD_HEADS_BY_EMBD:
+        n_head = _STANDARD_HEADS_BY_EMBD[n_embd]
+    elif n_embd % 64 == 0:
+        n_head = max(1, n_embd // 64)
+    elif n_embd % 32 == 0:
+        n_head = max(1, n_embd // 32)
+    else:
+        n_head = 1
+
+    return GPTConfig(
+        vocab_size=vocab_size,
+        block_size=block_size,
+        n_layer=n_layer,
+        n_head=n_head,
+        n_embd=n_embd,
+        bias=bias,
+    )
+
+
+def load_gpt_from_checkpoint(
+    checkpoint_path: str | Path | None = None,
+    map_location: str | torch.device = "cpu",
+    config: GPTConfig | dict[str, Any] | None = None,
+) -> GPT:
+    """Khởi tạo và nạp trọng số ``GPT`` từ checkpoint Pre-train hoặc SFT.
+
+    Tương thích trực tiếp với hợp đồng ``--model-import src.models.gpt:load_gpt_from_checkpoint``
+    trong ``src/train/sft.py`` của Thành viên A (gọi ``factory(checkpoint_path=..., map_location=...)``).
+    """
+    if checkpoint_path is None:
+        resolved_cfg = _coerce_gpt_config(config) if config is not None else GPTConfig()
+        return GPT(resolved_cfg).to(map_location)
+
+    ckpt_file = Path(checkpoint_path)
+    if not ckpt_file.is_file():
+        raise FileNotFoundError(f"Không tìm thấy checkpoint GPT: {ckpt_file}")
+
+    payload = torch.load(ckpt_file, map_location=map_location, weights_only=False)
+    if not isinstance(payload, dict):
+        raise TypeError(
+            f"Định dạng checkpoint không hợp lệ (kỳ vọng dict, nhận được {type(payload)!r})."
+        )
+
+    raw_sd: dict[str, Any] | None = None
+    for key in ("model_state_dict", "model", "state_dict"):
+        candidate = payload.get(key)
+        if isinstance(candidate, dict):
+            raw_sd = candidate
+            break
+    if raw_sd is None:
+        if payload and all(isinstance(v, torch.Tensor) for v in payload.values()):
+            raw_sd = payload
+        else:
+            raise ValueError(
+                "Không tìm thấy 'model_state_dict', 'model' hoặc 'state_dict' trong checkpoint."
+            )
+
+    state_dict = _strip_checkpoint_prefixes(raw_sd)
+
+    resolved_cfg: GPTConfig | None = None
+    if config is not None:
+        resolved_cfg = _coerce_gpt_config(config)
+    else:
+        for cfg_key in ("config", "model_config"):
+            cfg_candidate = payload.get(cfg_key)
+            if isinstance(cfg_candidate, dict) and any(
+                arch_k in cfg_candidate for arch_k in ("n_layer", "n_embd", "d_model")
+            ):
+                resolved_cfg = _coerce_gpt_config(cfg_candidate)
+                break
+        if resolved_cfg is None:
+            resolved_cfg = _infer_config_from_state_dict(state_dict)
+
+    model = GPT(resolved_cfg)
+    model.load_state_dict(state_dict, strict=True)
+    return model.to(map_location)
