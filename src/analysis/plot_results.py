@@ -1,4 +1,4 @@
-"""Vẽ các biểu đồ phân tích kết quả Mini-GPT tiếng Việt."""
+##Vẽ các biểu đồ phân tích kết quả Mini-GPT tiếng Việt.
 
 import argparse
 import json
@@ -23,7 +23,7 @@ OKABE_ITO = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#D55E00", "#56B4E9"]
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
-    """Phân tích tham số dòng lệnh."""
+    ##Phân tích tham số dòng lệnh.
     parser = argparse.ArgumentParser(
         description="Tạo biểu đồ phân tích kết quả huấn luyện và sinh văn bản."
     )
@@ -37,7 +37,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 
 def load_json(path: Path) -> Dict[str, Any]:
-    """Đọc một tệp JSON kết quả với mã hóa UTF-8."""
+    ##Đọc một tệp JSON kết quả với mã hóa UTF-8.
     with path.open("r", encoding="utf-8") as json_file:
         data = json.load(json_file)
     if not isinstance(data, dict):
@@ -46,7 +46,7 @@ def load_json(path: Path) -> Dict[str, Any]:
 
 
 def nested(data: Dict[str, Any], *keys: str, default: Any = None) -> Any:
-    """Lấy giá trị theo nhiều tên khóa dự phòng."""
+    ##Lấy giá trị theo nhiều tên khóa dự phòng.
     for key in keys:
         value = data.get(key)
         if value is not None:
@@ -55,19 +55,19 @@ def nested(data: Dict[str, Any], *keys: str, default: Any = None) -> Any:
 
 
 def result_section(data: Dict[str, Any]) -> Dict[str, Any]:
-    """Nhận diện phần kết quả tiếng Việt hoặc tiếng Anh."""
+    ##Nhận diện phần kết quả tiếng Việt hoặc tiếng Anh.
     section = nested(data, "ket_qua", "results", default={})
     return section if isinstance(section, dict) else {}
 
 
 def history_section(data: Dict[str, Any]) -> Dict[str, Any]:
-    """Nhận diện phần lịch sử tiếng Việt hoặc tiếng Anh."""
+    ##Nhận diện phần lịch sử tiếng Việt hoặc tiếng Anh.
     section = nested(data, "lich_su", "history", default={})
     return section if isinstance(section, dict) else {}
 
 
 def metric(data: Dict[str, Any], *keys: str) -> Optional[float]:
-    """Lấy một chỉ số số học từ phần kết quả."""
+    ##Lấy một chỉ số số học từ phần kết quả.
     value = nested(result_section(data), *keys)
     try:
         return float(value) if value is not None else None
@@ -76,7 +76,7 @@ def metric(data: Dict[str, Any], *keys: str) -> Optional[float]:
 
 
 def smooth(values: np.ndarray, window: int) -> np.ndarray:
-    """Tính trung bình trượt với cửa sổ không vượt quá số điểm dữ liệu."""
+    ##Tính trung bình trượt với cửa sổ không vượt quá số điểm dữ liệu.
     if len(values) == 0:
         return values
     window = min(window, len(values))
@@ -87,7 +87,7 @@ def smooth(values: np.ndarray, window: int) -> np.ndarray:
 
 
 def configure_axes(axis: Any) -> None:
-    """Áp dụng phong cách biểu đồ sạch, phù hợp bài báo khoa học."""
+    ##Áp dụng phong cách biểu đồ sạch, phù hợp bài báo khoa học.
     axis.spines["top"].set_visible(False)
     axis.spines["right"].set_visible(False)
     axis.grid(axis="y", alpha=0.3, linewidth=0.7)
@@ -96,7 +96,7 @@ def configure_axes(axis: Any) -> None:
 
 
 def save_figure(figure: Any, output_dir: Path, stem: str) -> List[Path]:
-    """Lưu một biểu đồ ở định dạng PDF vector và PNG 300 DPI."""
+    ##Lưu một biểu đồ ở định dạng PDF vector và PNG 300 DPI.
     paths = [output_dir / f"{stem}.pdf", output_dir / f"{stem}.png"]
     figure.savefig(paths[0], bbox_inches="tight")
     figure.savefig(paths[1], dpi=300, bbox_inches="tight")
@@ -105,7 +105,7 @@ def save_figure(figure: Any, output_dir: Path, stem: str) -> List[Path]:
 
 
 def collect_files(results_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], Dict[str, Dict[str, Any]]]:
-    """Đọc các tệp kết quả mô hình và kết quả sinh nếu chúng tồn tại."""
+    ##Đọc các tệp kết quả mô hình và kết quả sinh nếu chúng tồn tại.
     model_results: Dict[str, Dict[str, Any]] = {}
     generation_results: Dict[str, Dict[str, Any]] = {}
     for filename in MODEL_LABELS:
@@ -126,7 +126,7 @@ def collect_files(results_dir: Path) -> Tuple[Dict[str, Dict[str, Any]], Dict[st
 def plot_training_curves(
     model_results: Dict[str, Dict[str, Any]], output_dir: Path, smooth_window: int
 ) -> Optional[List[Path]]:
-    """Vẽ đường cong train loss, validation loss và mốc NLL của n-gram."""
+    ##Vẽ đường cong train loss, validation loss và mốc NLL của n-gram.
     plotted = False
     figure, axis = plt.subplots(figsize=(6.4, 4.0))
     for index, (filename, data) in enumerate(model_results.items()):
@@ -194,7 +194,7 @@ def plot_training_curves(
 
 
 def annotate_bars(axis: Any, bars: Any) -> None:
-    """Ghi giá trị số lên phía trên mỗi cột."""
+    ##Ghi giá trị số lên phía trên mỗi cột.
     for bar in bars:
         height = bar.get_height()
         if np.isfinite(height):
@@ -210,7 +210,7 @@ def annotate_bars(axis: Any, bars: Any) -> None:
 
 
 def plot_ppl_bpc(model_results: Dict[str, Dict[str, Any]], output_dir: Path) -> Optional[List[Path]]:
-    """Vẽ hai biểu đồ cột so sánh PPL và BPC trên tập test."""
+    ##Vẽ hai biểu đồ cột so sánh PPL và BPC trên tập test.
     labels: List[str] = []
     ppl_values: List[float] = []
     bpc_values: List[float] = []
@@ -246,7 +246,7 @@ def plot_ppl_bpc(model_results: Dict[str, Dict[str, Any]], output_dir: Path) -> 
 
 
 def plot_text_metrics(generation_results: Dict[str, Dict[str, Any]], output_dir: Path) -> Optional[List[Path]]:
-    """Vẽ biểu đồ cột nhóm cho các chỉ số đa dạng và lặp lại."""
+    ##Vẽ biểu đồ cột nhóm cho các chỉ số đa dạng và lặp lại.
     labels: List[str] = []
     values = {"distinct_1": [], "distinct_2": [], "rep_4": []}
     for filename, data in generation_results.items():
@@ -289,7 +289,7 @@ def plot_text_metrics(generation_results: Dict[str, Dict[str, Any]], output_dir:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
-    """Đọc kết quả, tạo ba biểu đồ và in đường dẫn tệp đã xuất."""
+    ##Đọc kết quả, tạo ba biểu đồ và in đường dẫn tệp đã xuất.
     if hasattr(__import__("sys").stdout, "reconfigure"):
         __import__("sys").stdout.reconfigure(encoding="utf-8")
     args = parse_args(argv)

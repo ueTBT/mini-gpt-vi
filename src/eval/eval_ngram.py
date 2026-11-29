@@ -1,4 +1,4 @@
-"""Đánh giá mô hình n-gram trên dữ liệu Mini-GPT tiếng Việt."""
+##Đánh giá mô hình n-gram trên dữ liệu Mini-GPT tiếng Việt.
 
 import argparse
 import json
@@ -23,7 +23,7 @@ DEFAULT_CHUNK_SIZE = 4096
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
-    """Phân tích các tham số dòng lệnh của chương trình."""
+    ##Phân tích các tham số dòng lệnh của chương trình.
     parser = argparse.ArgumentParser(
         description="Đánh giá mô hình ngôn ngữ n-gram Kneser-Ney trên dữ liệu token."
     )
@@ -83,14 +83,14 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 
 def load_memmap(path: Path) -> np.memmap:
-    """Mở tệp nhị phân token dạng uint16 bằng ánh xạ bộ nhớ."""
+    ##Mở tệp nhị phân token dạng uint16 bằng ánh xạ bộ nhớ.
     if not path.is_file():
         raise FileNotFoundError(f"Không tìm thấy tệp dữ liệu: {path}")
     return np.memmap(path, dtype="<u2", mode="r")
 
 
 def create_dry_run_data() -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Tạo ba tập token nhỏ có quy luật lặp để kiểm thử toàn bộ luồng."""
+    ##Tạo ba tập token nhỏ có quy luật lặp để kiểm thử toàn bộ luồng.
     motif = np.array([1, 2, 3, 4, 5, 6, 7, 8], dtype=np.uint16)
     train_tokens = np.tile(motif, 2500)
     val_tokens = np.tile(motif, 250)
@@ -99,7 +99,7 @@ def create_dry_run_data() -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def load_data(args: argparse.Namespace) -> Tuple[Any, Any, Any, bool]:
-    """Đọc dữ liệu thật hoặc tạo dữ liệu giả khi bật chế độ dry-run."""
+    ##Đọc dữ liệu thật hoặc tạo dữ liệu giả khi bật chế độ dry-run.
     if args.dry_run:
         print("Đang chạy chế độ kiểm thử nhanh với dữ liệu token giả lập.")
         train, val, test = create_dry_run_data()
@@ -113,7 +113,7 @@ def load_data(args: argparse.Namespace) -> Tuple[Any, Any, Any, bool]:
 
 
 def read_meta_test_chars(data_dir: Path) -> Optional[int]:
-    """Đọc số ký tự chuẩn của tập test từ meta.json nếu trường tồn tại."""
+    ##Đọc số ký tự chuẩn của tập test từ meta.json nếu trường tồn tại.
     meta_path = data_dir / "meta.json"
     if not meta_path.is_file():
         return None
@@ -130,10 +130,10 @@ def read_meta_test_chars(data_dir: Path) -> Optional[int]:
 def count_chars_with_tokenizer(
     tokens: Any, tokenizer_path: Path, chunk_size: int = DEFAULT_CHUNK_SIZE
 ) -> int:
-    """Giải mã token theo từng chunk và đếm tổng số ký tự UTF-8 hiển thị.
-
-    Việc xử lý từng chunk giúp tránh tạo một chuỗi giải mã rất lớn trong RAM.
-    """
+    ##Giải mã token theo từng chunk và đếm tổng số ký tự UTF-8 hiển thị.
+    ##
+    ##    Việc xử lý từng chunk giúp tránh tạo một chuỗi giải mã rất lớn trong RAM.
+    ##
     try:
         from tokenizers import Tokenizer
     except ImportError as error:
@@ -151,12 +151,12 @@ def count_chars_with_tokenizer(
 
 
 def estimate_chars(tokens: Any) -> int:
-    """Ước lượng số ký tự khi không thể giải mã bằng tokenizer."""
+    ##Ước lượng số ký tự khi không thể giải mã bằng tokenizer.
     return len(tokens) * 4
 
 
 def evaluate(args: argparse.Namespace) -> Dict[str, Any]:
-    """Huấn luyện, đánh giá và trả về toàn bộ kết quả của mô hình n-gram."""
+    ##Huấn luyện, đánh giá và trả về toàn bộ kết quả của mô hình n-gram.
     train_tokens, val_tokens, test_tokens, tokenizer_exists = load_data(args)
     train_for_fit = train_tokens
     if args.max_train_tokens is not None:
@@ -238,7 +238,7 @@ def evaluate(args: argparse.Namespace) -> Dict[str, Any]:
 
 
 def print_summary(results: Dict[str, Any]) -> None:
-    """In bảng tóm tắt các chỉ số đánh giá ra màn hình."""
+    ##In bảng tóm tắt các chỉ số đánh giá ra màn hình.
     metrics = results["ket_qua"]
     print("\n===== TÓM TẮT ĐÁNH GIÁ N-GRAM =====")
     print(f"PPL validation : {metrics['val_ppl']:.6f}")
@@ -250,7 +250,7 @@ def print_summary(results: Dict[str, Any]) -> None:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
-    """Chạy quy trình đánh giá và lưu kết quả vào tệp JSON."""
+    ##Chạy quy trình đánh giá và lưu kết quả vào tệp JSON.
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     args = parse_args(argv)

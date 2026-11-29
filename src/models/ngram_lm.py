@@ -1,4 +1,4 @@
-"""Mô hình ngôn ngữ n-gram làm mượt Interpolated Kneser-Ney."""
+##Mô hình ngôn ngữ n-gram làm mượt Interpolated Kneser-Ney.
 
 import math
 import random
@@ -16,18 +16,18 @@ except ModuleNotFoundError:
 
 
 class KneserNeyNGramLM:
-    """Mô hình n-gram trên chuỗi ID token, dùng làm mượt Kneser-Ney nội suy."""
+    ##Mô hình n-gram trên chuỗi ID token, dùng làm mượt Kneser-Ney nội suy.
 
     def __init__(
         self, n: int = 3, discount: float = 0.75, vocab_size: int = 16384
     ) -> None:
-        """Khởi tạo mô hình.
-
-        Args:
-            n: Bậc lớn nhất của mô hình; chỉ hỗ trợ 3, 4 hoặc 5.
-            discount: Hệ số chiết khấu Kneser-Ney, thường nằm trong (0, 1).
-            vocab_size: Số ID token trong từ điển.
-        """
+        ##Khởi tạo mô hình.
+        ##
+        ##        Args:
+        ##            n: Bậc lớn nhất của mô hình; chỉ hỗ trợ 3, 4 hoặc 5.
+        ##            discount: Hệ số chiết khấu Kneser-Ney, thường nằm trong (0, 1).
+        ##            vocab_size: Số ID token trong từ điển.
+        ##
         if n not in (3, 4, 5):
             raise ValueError("n phải là một trong các giá trị 3, 4 hoặc 5")
         if not 0.0 < discount < 1.0:
@@ -46,18 +46,18 @@ class KneserNeyNGramLM:
         self.fitted = False
 
     def fit(self, tokens: Iterable[int]) -> "KneserNeyNGramLM":
-        """Đếm n-gram từ bậc một đến bậc lớn nhất và chuẩn bị xác suất.
-
-        Mỗi bảng đếm lưu các token tiếp theo của cùng một ngữ cảnh trong
-        ``Counter``. Cách này tránh lưu các khóa n-gram không cần thiết và
-        phù hợp hơn với tập dữ liệu lớn.
-
-        Args:
-            tokens: Có thể là danh sách, tuple, mảng NumPy hoặc iterable ID.
-
-        Returns:
-            Chính đối tượng mô hình để thuận tiện khi gọi nối tiếp.
-        """
+        ##Đếm n-gram từ bậc một đến bậc lớn nhất và chuẩn bị xác suất.
+        ##
+        ##        Mỗi bảng đếm lưu các token tiếp theo của cùng một ngữ cảnh trong
+        ##        ``Counter``. Cách này tránh lưu các khóa n-gram không cần thiết và
+        ##        phù hợp hơn với tập dữ liệu lớn.
+        ##
+        ##        Args:
+        ##            tokens: Có thể là danh sách, tuple, mảng NumPy hoặc iterable ID.
+        ##
+        ##        Returns:
+        ##            Chính đối tượng mô hình để thuận tiện khi gọi nối tiếp.
+        ##
         sequence = [int(token) for token in tokens]
         self.counts = {}
         self.context_totals = {}
@@ -91,7 +91,7 @@ class KneserNeyNGramLM:
         return self
 
     def _base_probability(self, token: int) -> float:
-        """Tính xác suất nền từ xác suất tiếp diễn và phân phối đều."""
+        ##Tính xác suất nền từ xác suất tiếp diễn và phân phối đều.
         uniform = 1.0 / self.vocab_size
         if self.total_bigram_types == 0:
             return uniform
@@ -100,16 +100,16 @@ class KneserNeyNGramLM:
         return 0.999999 * continuation + 0.000001 * uniform
 
     def prob(self, token: int, context: Tuple[int, ...]) -> float:
-        """Tính xác suất token theo ngữ cảnh bằng công thức nội suy.
-
-        Args:
-            token: ID token cần tính xác suất.
-            context: Các ID token đứng trước token; chỉ dùng tối đa ``n - 1`` ID
-                cuối cùng.
-
-        Returns:
-            Xác suất thuộc khoảng ``(0, 1]``.
-        """
+        ##Tính xác suất token theo ngữ cảnh bằng công thức nội suy.
+        ##
+        ##        Args:
+        ##            token: ID token cần tính xác suất.
+        ##            context: Các ID token đứng trước token; chỉ dùng tối đa ``n - 1`` ID
+        ##                cuối cùng.
+        ##
+        ##        Returns:
+        ##            Xác suất thuộc khoảng ``(0, 1]``.
+        ##
         if not self.fitted:
             raise RuntimeError("Cần gọi fit trước khi tính xác suất")
 
@@ -135,7 +135,7 @@ class KneserNeyNGramLM:
         return min(max(probability, 1e-300), 1.0)
 
     def evaluate(self, tokens: Iterable[int]) -> Dict[str, float]:
-        """Tính tổng NLL, NLL trung bình và perplexity trên chuỗi token."""
+        ##Tính tổng NLL, NLL trung bình và perplexity trên chuỗi token.
         sequence = [int(token) for token in tokens]
         if not sequence:
             raise ValueError("tokens không được rỗng")
@@ -160,7 +160,7 @@ class KneserNeyNGramLM:
         temperature: float = 1.0,
         top_k: int = 40,
     ) -> List[int]:
-        """Sinh token tiếp theo bằng temperature sampling và top-k sampling."""
+        ##Sinh token tiếp theo bằng temperature sampling và top-k sampling.
         if not self.fitted:
             raise RuntimeError("Cần gọi fit trước khi sinh văn bản")
         if temperature <= 0.0:
@@ -185,7 +185,7 @@ class KneserNeyNGramLM:
 
 
 if __name__ == "__main__":
-    """Tự kiểm tra nhanh khả năng học, đánh giá và sinh token của mô hình."""
+    ##Tự kiểm tra nhanh khả năng học, đánh giá và sinh token của mô hình.
     train_tokens = [1, 2, 3, 4, 1, 2, 3, 4] * 100
     test_tokens = [1, 2, 3, 4, 1, 2, 3, 4]
     model = KneserNeyNGramLM(n=3, discount=0.75, vocab_size=32).fit(train_tokens)
