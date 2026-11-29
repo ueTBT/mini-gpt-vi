@@ -1,4 +1,4 @@
-"""Huấn luyện và đánh giá mô hình ngôn ngữ LSTM cho Mini-GPT tiếng Việt."""
+##Huấn luyện và đánh giá mô hình ngôn ngữ LSTM cho Mini-GPT tiếng Việt.
 
 import argparse
 import json
@@ -24,7 +24,7 @@ except ModuleNotFoundError:
 
 
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
-    """Đọc và kiểm tra các tham số dòng lệnh."""
+    ##Đọc và kiểm tra các tham số dòng lệnh.
     parser = argparse.ArgumentParser(
         description="Huấn luyện mô hình ngôn ngữ LSTM trên dữ liệu token tiếng Việt."
     )
@@ -81,7 +81,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
 
 
 def set_seed(seed: int) -> None:
-    """Cố định các nguồn ngẫu nhiên để kết quả có thể tái lập."""
+    ##Cố định các nguồn ngẫu nhiên để kết quả có thể tái lập.
     random.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
@@ -92,7 +92,7 @@ def set_seed(seed: int) -> None:
 
 
 def create_dry_run_data() -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Tạo dữ liệu token giả có quy luật lặp để kiểm thử nhanh."""
+    ##Tạo dữ liệu token giả có quy luật lặp để kiểm thử nhanh.
     motif = np.arange(1, 17, dtype=np.uint16)
     train = np.tile(motif, 100)
     val = np.tile(motif, 20)
@@ -101,7 +101,7 @@ def create_dry_run_data() -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 def load_data(args: argparse.Namespace) -> Tuple[Any, Any, Any, bool]:
-    """Đọc dữ liệu uint16 bằng memmap hoặc tạo dữ liệu giả."""
+    ##Đọc dữ liệu uint16 bằng memmap hoặc tạo dữ liệu giả.
     if args.dry_run:
         print("Đang chạy chế độ kiểm thử nhanh với dữ liệu giả.")
         return (*create_dry_run_data(), False)
@@ -122,7 +122,7 @@ def get_batch(
     context_length: int,
     device: torch.device,
 ) -> Tuple[torch.Tensor, torch.Tensor]:
-    """Lấy batch đoạn token ngẫu nhiên và tạo mục tiêu lệch phải một vị trí."""
+    ##Lấy batch đoạn token ngẫu nhiên và tạo mục tiêu lệch phải một vị trí.
     if len(data) <= context_length:
         raise ValueError("Dữ liệu phải dài hơn context_length.")
     starts = np.random.randint(0, len(data) - context_length, size=batch_size)
@@ -135,7 +135,7 @@ def get_batch(
 
 
 def learning_rate_at_step(step: int, base_lr: float, max_steps: int, warmup_steps: int) -> float:
-    """Tính learning rate theo warmup tuyến tính và cosine annealing."""
+    ##Tính learning rate theo warmup tuyến tính và cosine annealing.
     if warmup_steps > 0 and step < warmup_steps:
         return base_lr * (step + 1) / warmup_steps
     if max_steps <= warmup_steps:
@@ -145,7 +145,7 @@ def learning_rate_at_step(step: int, base_lr: float, max_steps: int, warmup_step
 
 
 def set_learning_rate(optimizer: torch.optim.Optimizer, learning_rate: float) -> None:
-    """Cập nhật learning rate cho tất cả nhóm tham số của optimizer."""
+    ##Cập nhật learning rate cho tất cả nhóm tham số của optimizer.
     for group in optimizer.param_groups:
         group["lr"] = learning_rate
 
@@ -158,7 +158,7 @@ def evaluate_model(
     eval_iters: int,
     device: torch.device,
 ) -> float:
-    """Tính loss trung bình trên một số batch đánh giá cố định."""
+    ##Tính loss trung bình trên một số batch đánh giá cố định.
     was_training = model.training
     model.eval()
     losses: List[float] = []
@@ -175,7 +175,7 @@ def evaluate_model(
 
 
 def read_meta_test_chars(data_dir: Optional[Path]) -> Optional[int]:
-    """Đọc số ký tự chuẩn của tập test từ meta.json nếu có."""
+    ##Đọc số ký tự chuẩn của tập test từ meta.json nếu có.
     if data_dir is None:
         return None
     meta_path = data_dir / "meta.json"
@@ -196,7 +196,7 @@ def count_test_chars(
     tokenizer_path: Optional[Path],
     dry_run: bool,
 ) -> Tuple[int, str]:
-    """Đếm ký tự test theo meta.json, tokenizer hoặc giá trị ước lượng."""
+    ##Đếm ký tự test theo meta.json, tokenizer hoặc giá trị ước lượng.
     if dry_run:
         return len(test_tokens) * 4, "Số ký tự test được ước lượng vì đang chạy dry-run."
 
@@ -230,7 +230,7 @@ def evaluate_test_loss(
     context_length: int,
     device: torch.device,
 ) -> Tuple[float, int]:
-    """Đánh giá loss toàn bộ test theo các đoạn không chồng lấn."""
+    ##Đánh giá loss toàn bộ test theo các đoạn không chồng lấn.
     was_training = model.training
     model.eval()
     total_loss = 0.0
@@ -263,7 +263,7 @@ def save_checkpoint(
     step: int,
     best_val_loss: float,
 ) -> None:
-    """Lưu trạng thái mô hình, optimizer và tiến độ huấn luyện."""
+    ##Lưu trạng thái mô hình, optimizer và tiến độ huấn luyện.
     path.parent.mkdir(parents=True, exist_ok=True)
     torch.save(
         {
@@ -277,7 +277,7 @@ def save_checkpoint(
 
 
 def train(args: argparse.Namespace) -> Dict[str, Any]:
-    """Thực hiện huấn luyện, đánh giá và lưu checkpoint mô hình."""
+    ##Thực hiện huấn luyện, đánh giá và lưu checkpoint mô hình.
     if args.dry_run:
         args.max_steps = 10
         args.eval_interval = 5
@@ -409,7 +409,7 @@ def train(args: argparse.Namespace) -> Dict[str, Any]:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
-    """Chạy huấn luyện và ghi kết quả cuối cùng ra JSON."""
+    ##Chạy huấn luyện và ghi kết quả cuối cùng ra JSON.
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     args = parse_args(argv)

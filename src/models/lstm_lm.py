@@ -1,4 +1,4 @@
-"""Mô hình ngôn ngữ LSTM hai tầng dùng PyTorch cho Mini-GPT tiếng Việt."""
+##Mô hình ngôn ngữ LSTM hai tầng dùng PyTorch cho Mini-GPT tiếng Việt.
 
 import math
 from typing import Optional, Tuple
@@ -9,7 +9,7 @@ import torch.nn.functional as F
 
 
 class LSTMLM(nn.Module):
-    """Mô hình ngôn ngữ hồi quy tự động dựa trên LSTM hai tầng."""
+    ##Mô hình ngôn ngữ hồi quy tự động dựa trên LSTM hai tầng.
 
     def __init__(
         self,
@@ -20,20 +20,20 @@ class LSTMLM(nn.Module):
         dropout: float = 0.2,
         tie_weights: bool = True,
     ) -> None:
-        """Khởi tạo mô hình LSTM.
-
-        Args:
-            vocab_size: Số lượng ID token trong từ điển.
-            embed_dim: Kích thước vector embedding.
-            hidden_dim: Kích thước trạng thái ẩn của LSTM.
-            num_layers: Số tầng LSTM xếp chồng.
-            dropout: Tỷ lệ dropout dùng sau embedding và sau LSTM.
-            tie_weights: Chia sẻ trọng số embedding với đầu ra nếu là True.
-
-        Raises:
-            ValueError: Nếu tham số kích thước hoặc dropout không hợp lệ, hoặc
-                bật weight tying khi hai kích thước không bằng nhau.
-        """
+        ##Khởi tạo mô hình LSTM.
+        ##
+        ##        Args:
+        ##            vocab_size: Số lượng ID token trong từ điển.
+        ##            embed_dim: Kích thước vector embedding.
+        ##            hidden_dim: Kích thước trạng thái ẩn của LSTM.
+        ##            num_layers: Số tầng LSTM xếp chồng.
+        ##            dropout: Tỷ lệ dropout dùng sau embedding và sau LSTM.
+        ##            tie_weights: Chia sẻ trọng số embedding với đầu ra nếu là True.
+        ##
+        ##        Raises:
+        ##            ValueError: Nếu tham số kích thước hoặc dropout không hợp lệ, hoặc
+        ##                bật weight tying khi hai kích thước không bằng nhau.
+        ##
         super().__init__()
         if vocab_size <= 0:
             raise ValueError("vocab_size phải lớn hơn 0")
@@ -69,7 +69,7 @@ class LSTMLM(nn.Module):
             self.lm_head.weight = self.embedding.weight
 
     def _initialize_weights(self) -> None:
-        """Khởi tạo trọng số nhỏ để loss ban đầu gần logarit kích thước từ điển."""
+        ##Khởi tạo trọng số nhỏ để loss ban đầu gần logarit kích thước từ điển.
         nn.init.normal_(self.embedding.weight, mean=0.0, std=0.02)
         nn.init.normal_(self.lm_head.weight, mean=0.0, std=0.02)
         for parameter in self.lstm.parameters():
@@ -84,18 +84,18 @@ class LSTMLM(nn.Module):
         targets: Optional[torch.Tensor] = None,
         hidden: Optional[Tuple[torch.Tensor, torch.Tensor]] = None,
     ) -> Tuple[torch.Tensor, Optional[torch.Tensor], Tuple[torch.Tensor, torch.Tensor]]:
-        """Tính logits, loss tùy chọn và trạng thái ẩn cho một chuỗi token.
-
-        Args:
-            idx: Tensor ID token hình dạng ``(B, T)`` và kiểu ``torch.long``.
-            targets: Tensor mục tiêu hình dạng ``(B, T)``; giá trị ``-100`` bị
-                bỏ qua khi tính cross-entropy.
-            hidden: Trạng thái đầu vào ``(h_n, c_n)`` hoặc None.
-
-        Returns:
-            Bộ ``(logits, loss, hidden)`` với logits hình dạng
-            ``(B, T, vocab_size)``.
-        """
+        ##Tính logits, loss tùy chọn và trạng thái ẩn cho một chuỗi token.
+        ##
+        ##        Args:
+        ##            idx: Tensor ID token hình dạng ``(B, T)`` và kiểu ``torch.long``.
+        ##            targets: Tensor mục tiêu hình dạng ``(B, T)``; giá trị ``-100`` bị
+        ##                bỏ qua khi tính cross-entropy.
+        ##            hidden: Trạng thái đầu vào ``(h_n, c_n)`` hoặc None.
+        ##
+        ##        Returns:
+        ##            Bộ ``(logits, loss, hidden)`` với logits hình dạng
+        ##            ``(B, T, vocab_size)``.
+        ##
         if idx.ndim != 2:
             raise ValueError("idx phải có hình dạng (B, T)")
         if idx.dtype != torch.long:
@@ -117,12 +117,12 @@ class LSTMLM(nn.Module):
         return logits, loss, hidden
 
     def count_parameters(self) -> int:
-        """Đếm số tham số có thể huấn luyện, không đếm phần bị trùng."""
+        ##Đếm số tham số có thể huấn luyện, không đếm phần bị trùng.
         return sum(parameter.numel() for parameter in self.parameters() if parameter.requires_grad)
 
     @staticmethod
     def _apply_top_p(logits: torch.Tensor, top_p: float) -> torch.Tensor:
-        """Loại các token ngoài tập nucleus có xác suất tích lũy đủ lớn."""
+        ##Loại các token ngoài tập nucleus có xác suất tích lũy đủ lớn.
         if not 0.0 < top_p <= 1.0:
             raise ValueError("top_p phải nằm trong khoảng (0, 1]")
         sorted_logits, sorted_indices = torch.sort(logits, descending=True, dim=-1)
@@ -143,19 +143,19 @@ class LSTMLM(nn.Module):
         top_k: Optional[int] = None,
         top_p: Optional[float] = None,
     ) -> torch.Tensor:
-        """Sinh tự hồi quy token mới bằng greedy hoặc sampling.
-
-        Args:
-            idx: Chuỗi token ban đầu hình dạng ``(B, T)``.
-            max_new_tokens: Số token tối đa cần sinh thêm.
-            temperature: Nhiệt độ; giá trị không dương sẽ dùng argmax.
-            top_k: Chỉ giữ lại nhiều nhất ``top_k`` token có logit cao nhất.
-            top_p: Chỉ giữ tập token nhỏ nhất có xác suất tích lũy đạt ``top_p``.
-
-        Returns:
-            Tensor gồm prompt ban đầu và các token mới, hình dạng
-            ``(B, T + max_new_tokens)``.
-        """
+        ##Sinh tự hồi quy token mới bằng greedy hoặc sampling.
+        ##
+        ##        Args:
+        ##            idx: Chuỗi token ban đầu hình dạng ``(B, T)``.
+        ##            max_new_tokens: Số token tối đa cần sinh thêm.
+        ##            temperature: Nhiệt độ; giá trị không dương sẽ dùng argmax.
+        ##            top_k: Chỉ giữ lại nhiều nhất ``top_k`` token có logit cao nhất.
+        ##            top_p: Chỉ giữ tập token nhỏ nhất có xác suất tích lũy đạt ``top_p``.
+        ##
+        ##        Returns:
+        ##            Tensor gồm prompt ban đầu và các token mới, hình dạng
+        ##            ``(B, T + max_new_tokens)``.
+        ##
         if idx.ndim != 2 or idx.dtype != torch.long:
             raise ValueError("idx phải là tensor torch.long hình dạng (B, T)")
         if max_new_tokens < 0:
@@ -200,7 +200,7 @@ class LSTMLM(nn.Module):
 
 
 if __name__ == "__main__":
-    """Tự kiểm tra nhanh kích thước, loss và khả năng sinh token."""
+    ##Tự kiểm tra nhanh kích thước, loss và khả năng sinh token.
     torch.manual_seed(0)
     model = LSTMLM()
     print("Trainable parameters:", model.count_parameters())

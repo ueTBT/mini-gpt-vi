@@ -1,0 +1,23 @@
+{
+  "cau_hinh": {
+    "n": 3,
+    "discount": 0.75,
+    "vocab_size": 16384,
+    "max_train_tokens": null,
+    "dry_run": false,
+    "data_dir": "/kaggle/input/datasets/nxb1102/mini-gpt-vi-data"
+  },
+  "ket_qua": {
+    "val_ppl": 61.46488464468737,
+    "test_ppl": 60.197175530851716,
+    "test_bpc": 1.597526405630294,
+    "train_time_sec": 885.8230074399999,
+    "eval_time_sec": 156.98433940200016,
+    "val_total_nll_nats": 50430155.27348108,
+    "val_avg_nll": 4.118466030353326,
+    "test_total_nll_nats": 49268946.73026271,
+    "test_avg_nll": 4.097625433121923,
+    "test_total_chars": 44493828,
+    "ghi_chu_so_ky_tu": "Đã dùng số ký tự chuẩn của tập test từ meta.json."
+  }
+}
