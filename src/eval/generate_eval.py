@@ -13,10 +13,12 @@ import torch
 
 try:
     from src.eval.metrics import evaluate_generated_texts
+    from src.models.gpt import load_gpt_from_checkpoint
     from src.models.lstm_lm import LSTMLM
 except ModuleNotFoundError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from src.eval.metrics import evaluate_generated_texts
+    from src.models.gpt import load_gpt_from_checkpoint
     from src.models.lstm_lm import LSTMLM
 
 
@@ -31,7 +33,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     )
     parser.add_argument(
         "--model_type",
-        choices=("lstm", "ngram"),
+        choices=("lstm", "gpt"),
         default="lstm",
         help="Loại mô hình sinh văn bản.",
     )
@@ -80,8 +82,8 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         parser.error("--top_k phải lớn hơn 0.")
     if not 0.0 < args.top_p <= 1.0:
         parser.error("--top_p phải nằm trong khoảng (0, 1].")
-    if not args.dry_run and args.model_type == "lstm" and args.checkpoint is None:
-        parser.error("Nhánh LSTM cần cung cấp --checkpoint khi không dùng --dry_run.")
+    if not args.dry_run and args.model_type in ("lstm", "gpt") and args.checkpoint is None:
+        parser.error("Cần cung cấp --checkpoint khi không dùng --dry_run.")
     return args
 
 
@@ -137,6 +139,17 @@ def load_lstm(checkpoint_path: Path, device: torch.device) -> LSTMLM:
     return model
 
 
+def load_gpt(checkpoint_path: Path, device: torch.device) -> Any:
+    ##Khởi tạo GPT và nạp trọng số từ checkpoint.
+    model = load_gpt_from_checkpoint(
+        checkpoint_path=checkpoint_path,
+        map_location=device,
+    )
+    model.to(device)
+    model.eval()
+    return model
+
+
 def cut_at_end_token(token_ids: List[int]) -> List[int]:
     ##Cắt phần sinh tại token kết thúc văn bản có ID bằng 1.
     try:
@@ -159,14 +172,28 @@ def generate_with_model(
     if not prompt_ids:
         raise ValueError("Tokenizer không tạo được token cho prompt.")
     input_ids = torch.tensor([prompt_ids], dtype=torch.long, device=device)
+    eos_token_id = tokenizer.token_to_id("<|endoftext|>")
+    if eos_token_id is None:
+        eos_token_id = END_OF_TEXT_ID
     with torch.no_grad():
-        output_ids = model.generate(
-            input_ids,
-            max_new_tokens=args.max_new_tokens,
-            temperature=args.temperature,
-            top_k=args.top_k,
-            top_p=args.top_p,
-        )
+        if args.model_type == "gpt":
+            output_ids = model.generate(
+                input_ids,
+                max_new_tokens=args.max_new_tokens,
+                temperature=args.temperature,
+                top_k=args.top_k,
+                top_p=args.top_p,
+                eos_token_id=eos_token_id,
+                use_cache=True,
+            )
+        else:
+            output_ids = model.generate(
+                input_ids,
+                max_new_tokens=args.max_new_tokens,
+                temperature=args.temperature,
+                top_k=args.top_k,
+                top_p=args.top_p,
+            )
     generated_ids = output_ids[0, len(prompt_ids) :].tolist()
     generated_ids = cut_at_end_token([int(token_id) for token_id in generated_ids])
     return tokenizer.decode(generated_ids, skip_special_tokens=True)
@@ -194,10 +221,11 @@ def generate_samples(args: argparse.Namespace, prompts: List[Dict[str, Any]]) ->
         tokenizer = load_tokenizer(args.tokenizer_path)
         model = load_lstm(args.checkpoint, device)
         print(f"Đã nạp mô hình LSTM trên thiết bị: {device}.")
-    elif args.model_type == "ngram":
-        raise NotImplementedError(
-            "Nhánh ngram đã được dành sẵn; cần checkpoint và cơ chế nạp ngram riêng cho đánh giá thật."
-        )
+    elif args.model_type == "gpt":
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        tokenizer = load_tokenizer(args.tokenizer_path)
+        model = load_gpt(args.checkpoint, device)
+        print(f"Đã nạp mô hình GPT trên thiết bị: {device}.")
     else:
         raise ValueError(f"Loại mô hình chưa được hỗ trợ: {args.model_type}")
 

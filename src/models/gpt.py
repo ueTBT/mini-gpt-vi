@@ -1,0 +1,858 @@
+"""Kiến trúc mô hình ngôn ngữ Mini-GPT (Decoder-only Transformer) cho tiếng Việt.
+
+Module này tự cài đặt hoàn chỉnh kiến trúc GPT theo phong cách GPT-2 (Pre-LayerNorm,
+Causal Self-Attention, MLP với GELU và Weight Tying) chỉ sử dụng các khối nguyên thủy
+của ``torch.nn`` và ``torch.nn.functional`` (không dùng ``nn.Transformer``).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import asdict, dataclass, fields
+from pathlib import Path
+from typing import Any
+
+import torch
+import torch.nn.functional as F
+import yaml
+from torch import nn
+
+__all__ = [
+    "GPT",
+    "MLP",
+    "CausalSelfAttention",
+    "GPTConfig",
+    "TransformerBlock",
+    "load_gpt_from_checkpoint",
+]
+
+
+@dataclass
+class GPTConfig:
+    """Cấu hình siêu tham số kiến trúc cho mô hình Mini-GPT.
+
+    Attributes:
+        vocab_size: Kích thước bộ từ vựng BPE (mặc định 16.384).
+        block_size: Độ dài ngữ cảnh tối đa tính theo token (mặc định 256).
+        n_layer: Số khối Transformer xếp chồng (mặc định 8 cho bản chính ~20M).
+        n_head: Số attention head trong mỗi lớp Multi-Head Attention (mặc định 6).
+        n_embd: Số chiều biểu diễn ẩn ``d_model`` (mặc định 384).
+        dropout: Tỷ lệ dropout cho embedding, attention và residual (mặc định 0.1).
+        bias: Có bật tham số bias cho Linear và LayerNorm hay không (mặc định False).
+        norm_style: Vị trí đặt LayerNorm (``"pre"`` hoặc ``"post"`` cho ablation).
+        tie_weights: Có chia sẻ trọng số giữa ``wte`` và ``lm_head`` hay không.
+        scale_residual_init: Có thu nhỏ std khởi tạo các lớp chiếu residual theo
+            ``0.02 / sqrt(2 * n_layer)`` (GPT-2) hay giữ ``0.02`` chuẩn.
+    """
+
+    vocab_size: int = 16384
+    block_size: int = 256
+    n_layer: int = 8
+    n_head: int = 6
+    n_embd: int = 384
+    dropout: float = 0.1
+    bias: bool = False
+    norm_style: str = "pre"
+    tie_weights: bool = True
+    scale_residual_init: bool = True
+
+    def __post_init__(self) -> None:
+        """Kiểm tra ràng buộc hợp lệ của các siêu tham số kiến trúc."""
+        if self.vocab_size <= 0:
+            raise ValueError(f"vocab_size phải lớn hơn 0, nhận được {self.vocab_size}.")
+        if self.block_size <= 0:
+            raise ValueError(f"block_size phải lớn hơn 0, nhận được {self.block_size}.")
+        if self.n_layer <= 0:
+            raise ValueError(f"n_layer phải lớn hơn 0, nhận được {self.n_layer}.")
+        if self.n_head <= 0:
+            raise ValueError(f"n_head phải lớn hơn 0, nhận được {self.n_head}.")
+        if self.n_embd <= 0:
+            raise ValueError(f"n_embd phải lớn hơn 0, nhận được {self.n_embd}.")
+        if self.n_embd % self.n_head != 0:
+            raise ValueError(
+                f"n_embd ({self.n_embd}) phải chia hết cho n_head ({self.n_head})."
+            )
+        if not 0.0 <= self.dropout <= 1.0:
+            raise ValueError(
+                f"dropout phải nằm trong đoạn [0.0, 1.0], nhận được {self.dropout}."
+            )
+        if self.norm_style not in ("pre", "post"):
+            raise ValueError(
+                f"norm_style phải là 'pre' hoặc 'post', nhận được '{self.norm_style}'."
+            )
+
+    @classmethod
+    def from_yaml(cls, path: str | Path) -> GPTConfig:
+        """Khởi tạo ``GPTConfig`` từ file YAML, tự bỏ qua các khóa metadata ngoài schema.
+
+        Hỗ trợ cả YAML phẳng ở cấp gốc lẫn YAML lồng trong khóa ``model``.
+
+        Args:
+            path: Đường dẫn tới file YAML cấu hình.
+
+        Returns:
+            Thực thể ``GPTConfig`` đã kiểm tra ràng buộc.
+
+        Raises:
+            FileNotFoundError: Nếu file YAML không tồn tại.
+            TypeError: Nếu nội dung YAML không phải dạng mapping/dict.
+            ValueError: Nếu giá trị siêu tham số kiến trúc không hợp lệ.
+        """
+        yaml_path = Path(path)
+        if not yaml_path.exists():
+            raise FileNotFoundError(f"Không tìm thấy file cấu hình YAML: {yaml_path}")
+
+        with yaml_path.open("r", encoding="utf-8") as f:
+            raw_data = yaml.safe_load(f)
+
+        if raw_data is None:
+            raw_data = {}
+        if not isinstance(raw_data, dict):
+            raise TypeError(
+                f"Nội dung YAML phải là mapping/dict, nhận được {type(raw_data).__name__}."
+            )
+
+        valid_keys = {f.name for f in fields(cls)}
+        if (
+            "model" in raw_data
+            and isinstance(raw_data["model"], dict)
+            and not any(key in raw_data for key in valid_keys)
+        ):
+            raw_data = raw_data["model"]
+
+        filtered_kwargs = {k: v for k, v in raw_data.items() if k in valid_keys}
+        return cls(**filtered_kwargs)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Chuyển cấu hình hiện tại thành dictionary thuần để lưu checkpoint hoặc log."""
+        return asdict(self)
+
+
+class CausalSelfAttention(nn.Module):
+    """Lớp Multi-Head Causal Self-Attention cài đặt tường minh từ ``torch.nn``.
+
+    Sử dụng mặt nạ tam giác dưới cố định (``causal_mask``) để đảm bảo tại vị trí ``t``,
+    mô hình chỉ chú ý tới các token ở vị trí ``<= t`` và không rò rỉ thông tin tương lai.
+    """
+
+    def __init__(self, config: GPTConfig) -> None:
+        """Khởi tạo các phép chiếu Q/K/V gộp, chiếu đầu ra và bộ đệm causal mask."""
+        super().__init__()
+        self.n_head = config.n_head
+        self.n_embd = config.n_embd
+        self.head_dim = config.n_embd // config.n_head
+        self.block_size = config.block_size
+
+        # Chiếu gộp Q, K, V trong một phép nhân ma trận để tối ưu băng thông bộ nhớ
+        self.c_attn = nn.Linear(config.n_embd, 3 * config.n_embd, bias=config.bias)
+        self.c_proj = nn.Linear(config.n_embd, config.n_embd, bias=config.bias)
+        # Đánh dấu phép chiếu residual để thu nhỏ std khởi tạo theo GPT-2: 0.02 / sqrt(2 * n_layer)
+        self.c_proj._residual_proj = True
+
+        self.attn_dropout = nn.Dropout(config.dropout)
+        self.resid_dropout = nn.Dropout(config.dropout)
+
+        # Bộ đệm causal mask tam giác dưới kích thước (1, 1, block_size, block_size)
+        causal_mask = torch.tril(
+            torch.ones(config.block_size, config.block_size)
+        ).view(1, 1, config.block_size, config.block_size)
+        self.register_buffer("causal_mask", causal_mask)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        return_attn_weights: bool = False,
+        past_kv: tuple[torch.Tensor, torch.Tensor] | None = None,
+        use_cache: bool = False,
+    ) -> (
+        torch.Tensor
+        | tuple[torch.Tensor, torch.Tensor]
+        | tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]
+        | tuple[torch.Tensor, torch.Tensor, tuple[torch.Tensor, torch.Tensor]]
+    ):
+        """Tính Causal Self-Attention theo công thức Scaled Dot-Product Attention.
+
+        Hỗ trợ bộ đệm khóa-giá trị (KV-Cache) khi sinh chuỗi tự hồi quy nhằm giảm
+        chi phí tính lại các token quá khứ từ bậc hai xuống tuyến tính.
+
+        Args:
+            x: Tensor đầu vào có shape ``(B, T, C)`` với ``C = n_embd``.
+            return_attn_weights: Nếu ``True``, trả về thêm ma trận phân phối attention
+                sau softmax có shape ``(B, n_head, T, T_kv)``.
+            past_kv: Tuple ``(past_k, past_v)`` từ các bước trước, mỗi tensor có
+                shape ``(B, n_head, past_len, head_dim)``.
+            use_cache: Nếu ``True``, trả về kèm ``(k, v)`` đã ghép để tái sử dụng.
+
+        Returns:
+            ``y`` mặc định; hoặc kèm ``attn_weights`` / ``present_kv`` tùy cờ bật.
+
+        Raises:
+            ValueError: Nếu tổng độ dài ``T_kv = past_len + T`` vượt quá ``block_size``.
+        """
+        B, T, C = x.size()  # x: (B, T, n_embd)
+
+        # Tạo Q, K, V: (B, T, n_embd) -> (B, T, 3 * n_embd) -> 3 * (B, T, n_embd)
+        qkv = self.c_attn(x)
+        q, k, v = qkv.split(self.n_embd, dim=2)
+
+        # Tách multi-head: (B, T, n_embd) -> (B, n_head, T, head_dim)
+        q = q.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
+        k = k.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
+        v = v.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
+
+        if past_kv is not None:
+            past_k, past_v = past_kv
+            k = torch.cat((past_k, k), dim=2)  # (B, n_head, past_len + T, head_dim)
+            v = torch.cat((past_v, v), dim=2)
+
+        T_kv = k.size(2)
+        if T_kv > self.block_size:
+            raise ValueError(
+                f"Tổng độ dài ngữ cảnh T_kv={T_kv} vượt quá block_size={self.block_size}."
+            )
+        past_len = T_kv - T
+
+        # Scaled dot-product scores: (B, n_head, T, head_dim) @ (B, n_head, head_dim, T_kv) -> (B, n_head, T, T_kv)
+        att = (q @ k.transpose(-2, -1)) * (1.0 / math.sqrt(self.head_dim))
+
+        # Che các vị trí tương lai (j > past_len + i) bằng -inf trước khi qua softmax
+        mask = self.causal_mask[:, :, past_len : past_len + T, :T_kv]
+        att = att.masked_fill(mask == 0, float("-inf"))
+
+        # Phân phối xác suất attention theo chiều key: (B, n_head, T, T_kv)
+        attn_weights = F.softmax(att, dim=-1)
+
+        # Áp dụng dropout trên trọng số attention rồi nhân với V -> (B, n_head, T, head_dim)
+        y = self.attn_dropout(attn_weights) @ v
+
+        # Ghép các head lại: (B, n_head, T, head_dim) -> (B, T, n_embd)
+        y = y.transpose(1, 2).contiguous().view(B, T, C)
+
+        # Chiếu đầu ra và residual dropout -> (B, T, n_embd)
+        y = self.resid_dropout(self.c_proj(y))
+
+        present_kv = (k, v)
+        if return_attn_weights and use_cache:
+            return y, attn_weights, present_kv
+        if return_attn_weights:
+            return y, attn_weights
+        if use_cache:
+            return y, present_kv
+        return y
+
+
+class MLP(nn.Module):
+    """Mạng Feed-Forward hai tầng với hàm kích hoạt phi tuyến GELU cho mỗi token."""
+
+    def __init__(self, config: GPTConfig) -> None:
+        """Khởi tạo mạng MLP mở rộng 4 lần chiều ẩn (``n_embd -> 4 * n_embd -> n_embd``)."""
+        super().__init__()
+        self.c_fc = nn.Linear(config.n_embd, 4 * config.n_embd, bias=config.bias)
+        self.gelu = nn.GELU()
+        self.c_proj = nn.Linear(4 * config.n_embd, config.n_embd, bias=config.bias)
+        # Đánh dấu phép chiếu residual để thu nhỏ std khởi tạo theo GPT-2
+        self.c_proj._residual_proj = True
+        self.dropout = nn.Dropout(config.dropout)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Lan truyền xuôi qua mạng MLP theo từng vị trí token.
+
+        Args:
+            x: Tensor đầu vào có shape ``(B, T, n_embd)``.
+
+        Returns:
+            Tensor đầu ra có shape ``(B, T, n_embd)``.
+        """
+        x = self.c_fc(x)     # (B, T, n_embd) -> (B, T, 4 * n_embd)
+        x = self.gelu(x)     # (B, T, 4 * n_embd)
+        x = self.c_proj(x)   # (B, T, 4 * n_embd) -> (B, T, n_embd)
+        x = self.dropout(x)  # (B, T, n_embd)
+        return x
+
+
+class TransformerBlock(nn.Module):
+    """Một khối Decoder-only Transformer hỗ trợ Pre-LayerNorm (mặc định) và Post-LayerNorm."""
+
+    def __init__(self, config: GPTConfig) -> None:
+        """Khởi tạo hai nhánh chuẩn hóa + CausalSelfAttention và MLP."""
+        super().__init__()
+        self.norm_style = config.norm_style
+        self.ln_1 = nn.LayerNorm(config.n_embd, bias=config.bias)
+        self.attn = CausalSelfAttention(config)
+        self.ln_2 = nn.LayerNorm(config.n_embd, bias=config.bias)
+        self.mlp = MLP(config)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        return_attn_weights: bool = False,
+        past_kv: tuple[torch.Tensor, torch.Tensor] | None = None,
+        use_cache: bool = False,
+    ) -> (
+        torch.Tensor
+        | tuple[torch.Tensor, torch.Tensor]
+        | tuple[torch.Tensor, tuple[torch.Tensor, torch.Tensor]]
+        | tuple[torch.Tensor, torch.Tensor, tuple[torch.Tensor, torch.Tensor]]
+    ):
+        """Thực hiện một bước biến đổi qua Causal Attention và MLP với kết nối phần dư."""
+        attn_input = self.ln_1(x) if self.norm_style == "pre" else x
+        attn_res = self.attn(
+            attn_input,
+            return_attn_weights=return_attn_weights,
+            past_kv=past_kv,
+            use_cache=use_cache,
+        )
+
+        attn_weights: torch.Tensor | None = None
+        present_kv: tuple[torch.Tensor, torch.Tensor] | None = None
+        if return_attn_weights and use_cache:
+            attn_out, attn_weights, present_kv = attn_res  # type: ignore[misc]
+        elif return_attn_weights:
+            attn_out, attn_weights = attn_res  # type: ignore[misc]
+        elif use_cache:
+            attn_out, present_kv = attn_res  # type: ignore[misc]
+        else:
+            attn_out = attn_res  # type: ignore[assignment]
+
+        if self.norm_style == "pre":
+            x = x + attn_out
+            x = x + self.mlp(self.ln_2(x))
+        else:
+            x = self.ln_1(x + attn_out)
+            x = self.ln_2(x + self.mlp(x))
+
+        if return_attn_weights and use_cache:
+            assert attn_weights is not None and present_kv is not None
+            return x, attn_weights, present_kv
+        if return_attn_weights:
+            assert attn_weights is not None
+            return x, attn_weights
+        if use_cache:
+            assert present_kv is not None
+            return x, present_kv
+        return x
+
+
+class GPT(nn.Module):
+    """Mô hình ngôn ngữ Decoder-only Transformer (Mini-GPT) tự cài đặt từ đầu."""
+
+    def __init__(self, config: GPTConfig) -> None:
+        """Khởi tạo toàn bộ các tầng embedding, Transformer blocks, LM head và trọng số."""
+        super().__init__()
+        self.config = config
+
+        self.wte = nn.Embedding(config.vocab_size, config.n_embd)
+        self.wpe = nn.Embedding(config.block_size, config.n_embd)
+        self.drop = nn.Dropout(config.dropout)
+        self.blocks = nn.ModuleList(
+            [TransformerBlock(config) for _ in range(config.n_layer)]
+        )
+        self.ln_f = nn.LayerNorm(config.n_embd, bias=config.bias)
+        self.lm_head = nn.Linear(config.n_embd, config.vocab_size, bias=False)
+
+        # Weight Tying giữa ma trận token embedding và lớp dự đoán logits đầu ra (khi bật)
+        if config.tie_weights:
+            self.lm_head.weight = self.wte.weight
+
+        # Khởi tạo trọng số theo chuẩn GPT-2
+        self.apply(self._init_weights)
+
+    def _init_weights(self, module: nn.Module) -> None:
+        """Khởi tạo trọng số theo chuẩn GPT-2 (Radford et al., 2019).
+
+        - Linear và Embedding: ``Normal(0, 0.02)``; bias của Linear bằng ``0``.
+        - LayerNorm: ``weight = 1``, ``bias = 0``.
+        - Phép chiếu residual (``_residual_proj = True``): thu nhỏ ``std`` theo
+          ``0.02 / sqrt(2 * n_layer)`` khi ``scale_residual_init=True``.
+        """
+        if isinstance(module, nn.Linear):
+            std = 0.02
+            if getattr(module, "_residual_proj", False) and self.config.scale_residual_init:
+                std = 0.02 / math.sqrt(2 * self.config.n_layer)
+            nn.init.normal_(module.weight, mean=0.0, std=std)
+            if module.bias is not None:
+                nn.init.zeros_(module.bias)
+        elif isinstance(module, nn.Embedding):
+            nn.init.normal_(module.weight, mean=0.0, std=0.02)
+        elif isinstance(module, nn.LayerNorm):
+            nn.init.ones_(module.weight)
+            if module.bias is not None:
+                nn.init.zeros_(module.bias)
+
+    def forward(
+        self,
+        idx: torch.Tensor,
+        targets: torch.Tensor | None = None,
+        return_attn_weights: bool = False,
+        past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None,
+        use_cache: bool = False,
+    ) -> (
+        tuple[torch.Tensor, torch.Tensor | None]
+        | tuple[torch.Tensor, torch.Tensor | None, list[Any]]
+        | tuple[torch.Tensor, torch.Tensor | None, list[torch.Tensor], list[tuple[torch.Tensor, torch.Tensor]]]
+    ):
+        """Lan truyền xuôi qua toàn bộ mô hình GPT, tính cross-entropy loss và tùy chọn KV-Cache.
+
+        Args:
+            idx: Tensor chỉ số token đầu vào có shape ``(B, T)``, kiểu số nguyên.
+            targets: Tensor chỉ số token đích có shape ``(B, T)`` hoặc ``None``. Hỗ trợ
+                giá trị ``-100`` để bỏ qua các token prompt trong quá trình SFT.
+            return_attn_weights: Nếu ``True``, trả về thêm danh sách ma trận attention
+                của tất cả ``n_layer`` khối Transformer.
+            past_key_values: Danh sách ``n_layer`` bộ đệm ``(k, v)`` từ các bước trước.
+            use_cache: Nếu ``True``, trả về thêm ``present_key_values`` để suy luận nhanh.
+
+        Returns:
+            - Mặc định (``return_attn_weights=False, use_cache=False``): ``(logits, loss)``.
+            - Khi ``return_attn_weights=True, use_cache=False``: ``(logits, loss, attn_weights)``.
+            - Khi ``return_attn_weights=False, use_cache=True``: ``(logits, loss, present_key_values)``.
+            - Khi bật cả hai: ``(logits, loss, attn_weights, present_key_values)``.
+
+        Raises:
+            ValueError: Nếu shape ``idx``/``targets`` không hợp lệ hoặc ``past_len + T > block_size``.
+        """
+        if idx.dim() != 2:
+            raise ValueError(
+                f"idx phải là tensor 2 chiều (B, T), nhận được shape {tuple(idx.shape)}."
+            )
+        _, T = idx.size()
+        if T < 1:
+            raise ValueError(f"Độ dài chuỗi T={T} phải >= 1.")
+
+        past_len = 0
+        if past_key_values is not None:
+            if len(past_key_values) != len(self.blocks):
+                raise ValueError(
+                    f"past_key_values phải có đúng {len(self.blocks)} tầng, "
+                    f"nhận được {len(past_key_values)}."
+                )
+            past_len = past_key_values[0][0].size(2)
+
+        if past_len + T > self.config.block_size:
+            raise ValueError(
+                f"Độ dài chuỗi tích lũy past_len + T = {past_len + T} vượt quá "
+                f"block_size={self.config.block_size}."
+            )
+        if targets is not None and targets.shape != idx.shape:
+            raise ValueError(
+                f"Shape của targets {tuple(targets.shape)} phải khớp idx {tuple(idx.shape)}."
+            )
+
+        # Tạo vector chỉ số vị trí [past_len, past_len + T) trên cùng thiết bị với idx
+        pos = torch.arange(past_len, past_len + T, dtype=torch.long, device=idx.device)
+
+        tok_emb = self.wte(idx)  # (B, T, n_embd)
+        pos_emb = self.wpe(pos)  # (T, n_embd), tự broadcast theo chiều batch B
+        x = self.drop(tok_emb + pos_emb)  # (B, T, n_embd)
+
+        attn_weights_list: list[torch.Tensor] = []
+        present_key_values: list[tuple[torch.Tensor, torch.Tensor]] = []
+        for layer_idx, block in enumerate(self.blocks):
+            layer_past = past_key_values[layer_idx] if past_key_values is not None else None
+            block_out = block(
+                x,
+                return_attn_weights=return_attn_weights,
+                past_kv=layer_past,
+                use_cache=use_cache,
+            )
+            if return_attn_weights and use_cache:
+                x, attn_weights, present_kv = block_out  # type: ignore[misc]
+                attn_weights_list.append(attn_weights)
+                present_key_values.append(present_kv)
+            elif return_attn_weights:
+                x, attn_weights = block_out  # type: ignore[misc]
+                attn_weights_list.append(attn_weights)
+            elif use_cache:
+                x, present_kv = block_out  # type: ignore[misc]
+                present_key_values.append(present_kv)
+            else:
+                x = block_out  # type: ignore[assignment]
+
+        x = self.ln_f(x)          # (B, T, n_embd)
+        logits = self.lm_head(x)  # (B, T, vocab_size)
+
+        loss: torch.Tensor | None = None
+        if targets is not None:
+            # Dùng reshape + ignore_index=-100 để hỗ trợ tensor không liên tục và prompt masking SFT
+            loss = F.cross_entropy(
+                logits.reshape(-1, logits.size(-1)),
+                targets.reshape(-1),
+                ignore_index=-100,
+            )
+
+        if return_attn_weights and use_cache:
+            return logits, loss, attn_weights_list, present_key_values
+        if return_attn_weights:
+            return logits, loss, attn_weights_list
+        if use_cache:
+            return logits, loss, present_key_values
+        return logits, loss
+
+    def count_parameters(self, non_embedding: bool = False) -> int:
+        """Đếm số tham số duy nhất của mô hình, khử trùng lặp qua ``p.data_ptr()``.
+
+        Do ``lm_head.weight`` được gắn chung bộ nhớ với ``wte.weight`` (Weight Tying),
+        nhóm trọng số này chỉ được tính đúng một lần.
+
+        Args:
+            non_embedding: Nếu ``True``, trừ đi số tham số của positional embedding
+                (``wpe.weight.numel()``) theo quy ước của nanoGPT; giữ lại ``wte`` vì
+                ma trận này đồng thời đóng vai trò lớp chiếu đầu ra ``lm_head``.
+
+        Returns:
+            Tổng số tham số duy nhất của mô hình.
+        """
+        seen_ptrs: set[int] = set()
+        total_params = 0
+        for param in self.parameters():
+            ptr = param.data_ptr()
+            if ptr not in seen_ptrs:
+                seen_ptrs.add(ptr)
+                total_params += param.numel()
+
+        if non_embedding:
+            total_params -= self.wpe.weight.numel()
+
+        return total_params
+
+    @staticmethod
+    def _validate_sampling_args(top_k: int | None, top_p: float | None) -> None:
+        """Kiểm tra tính hợp lệ của tham số Top-k và Nucleus Top-p."""
+        if top_k is not None and top_k <= 0:
+            raise ValueError(f"top_k phải lớn hơn 0, nhận được {top_k}.")
+        if top_p is not None and not 0.0 < top_p <= 1.0:
+            raise ValueError(
+                f"top_p phải nằm trong nửa khoảng (0.0, 1.0], nhận được {top_p}."
+            )
+
+    @staticmethod
+    def _filter_sampling_logits(
+        next_logits: torch.Tensor,
+        temperature: float,
+        top_k: int | None,
+        top_p: float | None,
+    ) -> torch.Tensor:
+        """Áp dụng Temperature scaling, lọc Top-k và lọc Nucleus Top-p trên logits."""
+        scaled_logits = next_logits / temperature
+
+        if top_k is not None:
+            k = min(top_k, scaled_logits.size(-1))
+            top_k_values, _ = torch.topk(scaled_logits, k, dim=-1)
+            kth_threshold = top_k_values[:, [-1]]  # (B, 1)
+            scaled_logits = scaled_logits.masked_fill(
+                scaled_logits < kth_threshold, float("-inf")
+            )
+
+        if top_p is not None and top_p < 1.0:
+            sorted_logits, sorted_indices = torch.sort(
+                scaled_logits, descending=True, dim=-1
+            )
+            sorted_probs = F.softmax(sorted_logits, dim=-1)
+            cumulative_probs = torch.cumsum(sorted_probs, dim=-1)
+
+            # Loại các token làm tổng tích lũy vượt quá top_p, nhưng luôn giữ token đầu
+            sorted_indices_to_remove = cumulative_probs > top_p
+            sorted_indices_to_remove[..., 1:] = sorted_indices_to_remove[..., :-1].clone()
+            sorted_indices_to_remove[..., 0] = False
+
+            indices_to_remove = torch.zeros_like(
+                sorted_indices_to_remove, dtype=torch.bool
+            )
+            indices_to_remove.scatter_(1, sorted_indices, sorted_indices_to_remove)
+            scaled_logits = scaled_logits.masked_fill(indices_to_remove, float("-inf"))
+
+        return scaled_logits
+
+    @torch.no_grad()
+    def predict_next_token_probs(
+        self,
+        idx: torch.Tensor,
+        temperature: float = 1.0,
+        top_k: int | None = None,
+        top_p: float | None = None,
+        top_n: int = 10,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Trả về Top-N token ứng viên tiếp theo và xác suất sau lọc sampling.
+
+        Hàm phục vụ Tab trực quan hóa phân phối xác suất token tiếp theo trong Demo Gradio.
+
+        Args:
+            idx: Chuỗi token đầu vào có shape ``(B, T)`` với ``T >= 1``.
+            temperature: Nhiệt độ softmax (``<= 0`` tương ứng phân phối one-hot greedy).
+            top_k: Tham số lọc Top-k tùy chọn.
+            top_p: Tham số lọc Nucleus Top-p tùy chọn.
+            top_n: Số lượng ứng viên xác suất cao nhất cần trả về.
+
+        Returns:
+            Tuple ``(top_probs, top_indices)``, mỗi tensor có shape ``(B, min(top_n, V))``
+            được sắp xếp giảm dần theo xác suất.
+        """
+        if idx.dim() != 2 or idx.size(1) == 0:
+            raise ValueError(
+                f"idx phải là tensor 2 chiều (B, T) với T >= 1, nhận được {tuple(idx.shape)}."
+            )
+        if top_n <= 0:
+            raise ValueError(f"top_n phải lớn hơn 0, nhận được {top_n}.")
+        self._validate_sampling_args(top_k, top_p)
+
+        was_training = self.training
+        self.eval()
+        try:
+            idx_cond = (
+                idx
+                if idx.size(1) <= self.config.block_size
+                else idx[:, -self.config.block_size :]
+            )
+            logits, _ = self(idx_cond)
+            next_logits = logits[:, -1, :]  # (B, vocab_size)
+
+            if temperature <= 0.0:
+                probs = torch.zeros_like(next_logits)
+                top1 = torch.argmax(next_logits, dim=-1, keepdim=True)
+                probs.scatter_(1, top1, 1.0)
+            else:
+                filtered_logits = self._filter_sampling_logits(
+                    next_logits, temperature, top_k, top_p
+                )
+                probs = F.softmax(filtered_logits, dim=-1)
+
+            k = min(top_n, probs.size(-1))
+            top_probs, top_indices = torch.topk(probs, k=k, dim=-1)
+            return top_probs, top_indices
+        finally:
+            self.train(was_training)
+
+    @torch.no_grad()
+    def generate(
+        self,
+        idx: torch.Tensor,
+        max_new_tokens: int,
+        temperature: float = 1.0,
+        top_k: int | None = None,
+        top_p: float | None = None,
+        eos_token_id: int | None = None,
+        use_cache: bool = True,
+    ) -> torch.Tensor:
+        """Sinh tiếp chuỗi token theo cơ chế tự hồi quy (autoregressive decoding).
+
+        Tự động lưu và khôi phục chế độ ``self.training`` ban đầu sau khi sinh xong.
+        Hỗ trợ Greedy decoding (``temperature <= 0``), Temperature scaling, Top-k,
+        Nucleus Top-p (Holtzman et al., 2020) và tăng tốc bằng KV-Cache (``use_cache=True``)
+        trong ngưỡng ``block_size`` rồi chuyển sang cửa sổ trượt để giữ tương đương toán học.
+
+        Args:
+            idx: Chuỗi token mồi (prompt) ban đầu có shape ``(B, T)``.
+            max_new_tokens: Số token tối đa cần sinh thêm (``>= 0``).
+            temperature: Hệ số nhiệt độ softmax. Nếu ``<= 0``, chuyển sang Greedy
+                decoding (chọn argmax) không chia cho 0.
+            top_k: Nếu khác ``None``, chỉ giữ lại ``top_k`` token có logit cao nhất.
+            top_p: Nếu khác ``None`` và ``< 1.0``, giữ lại tập token nhỏ nhất có tổng
+                xác suất tích lũy đạt ngưỡng ``top_p`` (Nucleus sampling).
+            eos_token_id: Nếu khác ``None``, dừng sớm khi mọi chuỗi trong batch đều
+                đã sinh ra token kết thúc ``eos_token_id``.
+            use_cache: Bật KV-Cache trong giới hạn ``block_size`` để tăng tốc suy luận.
+
+        Returns:
+            Tensor chuỗi token đã nối thêm có shape ``(B, T + k)`` với ``k <= max_new_tokens``.
+
+        Raises:
+            ValueError: Nếu ``idx`` không hợp lệ hoặc tham số sampling ngoài miền cho phép.
+        """
+        if idx.dim() != 2 or idx.size(1) == 0:
+            raise ValueError(
+                f"idx phải là tensor 2 chiều (B, T) với T >= 1, nhận được {tuple(idx.shape)}."
+            )
+        if max_new_tokens < 0:
+            raise ValueError(
+                f"max_new_tokens phải >= 0, nhận được {max_new_tokens}."
+            )
+        self._validate_sampling_args(top_k, top_p)
+
+        out = idx.clone()
+        if max_new_tokens == 0:
+            return out
+
+        was_training = self.training
+        self.eval()
+        try:
+            batch_size = out.size(0)
+            finished = torch.zeros(batch_size, dtype=torch.bool, device=out.device)
+            past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None
+
+            for _ in range(max_new_tokens):
+                # Giữ tương đương tuyệt đối với Learned Positional Embedding khi vượt block_size:
+                # dùng KV-Cache khi tổng độ dài <= block_size, sau đó chuyển về cửa sổ trượt.
+                if use_cache and out.size(1) <= self.config.block_size:
+                    if past_key_values is None:
+                        logits, _, past_key_values = self(out, use_cache=True)  # type: ignore[misc]
+                    else:
+                        logits, _, past_key_values = self(  # type: ignore[misc]
+                            out[:, -1:],
+                            past_key_values=past_key_values,
+                            use_cache=True,
+                        )
+                else:
+                    past_key_values = None
+                    idx_cond = (
+                        out
+                        if out.size(1) <= self.config.block_size
+                        else out[:, -self.config.block_size :]
+                    )
+                    logits, _ = self(idx_cond)  # type: ignore[misc]
+
+                next_logits = logits[:, -1, :]  # (B, vocab_size)
+
+                if temperature <= 0.0:
+                    idx_next = torch.argmax(next_logits, dim=-1, keepdim=True)  # (B, 1)
+                else:
+                    scaled_logits = self._filter_sampling_logits(
+                        next_logits, temperature, top_k, top_p
+                    )
+                    probs = F.softmax(scaled_logits, dim=-1)
+                    idx_next = torch.multinomial(probs, num_samples=1)  # (B, 1)
+
+                out = torch.cat((out, idx_next), dim=1)  # (B, T_cur + 1)
+
+                if eos_token_id is not None:
+                    finished = finished | (idx_next.squeeze(-1) == eos_token_id)
+                    if finished.all():
+                        break
+        finally:
+            self.train(was_training)
+
+        return out
+
+
+_STANDARD_HEADS_BY_EMBD = {
+    128: 4,
+    192: 6,
+    256: 8,
+    384: 6,
+}
+
+
+def _strip_checkpoint_prefixes(state_dict: dict[str, Any]) -> dict[str, Any]:
+    """Gỡ bỏ tiền tố ``module.`` và ``_orig_mod.`` ở mọi cấp trong ``state_dict``."""
+    cleaned: dict[str, Any] = {}
+    for key, value in state_dict.items():
+        new_key = key
+        while new_key.startswith(("module.", "_orig_mod.")):
+            if new_key.startswith("module."):
+                new_key = new_key[len("module.") :]
+            elif new_key.startswith("_orig_mod."):
+                new_key = new_key[len("_orig_mod.") :]
+        cleaned[new_key] = value
+    return cleaned
+
+
+def _coerce_gpt_config(raw_cfg: GPTConfig | dict[str, Any]) -> GPTConfig:
+    """Chuẩn hóa ``GPTConfig`` từ dict checkpoint (hỗ trợ ánh xạ ``d_model`` -> ``n_embd``)."""
+    if isinstance(raw_cfg, GPTConfig):
+        return raw_cfg
+    normalized = dict(raw_cfg)
+    if "d_model" in normalized and "n_embd" not in normalized:
+        normalized["n_embd"] = normalized["d_model"]
+    valid_keys = {f.name for f in fields(GPTConfig)}
+    filtered = {k: v for k, v in normalized.items() if k in valid_keys}
+    return GPTConfig(**filtered)
+
+
+def _infer_config_from_state_dict(state_dict: dict[str, Any]) -> GPTConfig:
+    """Suy luận ``GPTConfig`` trực tiếp từ kích thước tensor trong ``state_dict``."""
+    if "wte.weight" not in state_dict or "wpe.weight" not in state_dict:
+        raise ValueError(
+            "Checkpoint thiếu 'wte.weight' hoặc 'wpe.weight' nên không thể suy luận GPTConfig."
+        )
+    vocab_size, n_embd = (int(dim) for dim in state_dict["wte.weight"].shape)
+    block_size = int(state_dict["wpe.weight"].shape[0])
+
+    block_indices = [
+        int(parts[1])
+        for key in state_dict
+        if (parts := key.split("."))
+        and len(parts) >= 4
+        and parts[0] == "blocks"
+        and parts[1].isdigit()
+        and parts[2] == "attn"
+    ]
+    if not block_indices:
+        raise ValueError("Không xác định được n_layer từ state_dict GPT.")
+    n_layer = max(block_indices) + 1
+
+    bias = "blocks.0.ln_1.bias" in state_dict
+    if n_embd in _STANDARD_HEADS_BY_EMBD:
+        n_head = _STANDARD_HEADS_BY_EMBD[n_embd]
+    elif n_embd % 64 == 0:
+        n_head = max(1, n_embd // 64)
+    elif n_embd % 32 == 0:
+        n_head = max(1, n_embd // 32)
+    else:
+        n_head = 1
+
+    return GPTConfig(
+        vocab_size=vocab_size,
+        block_size=block_size,
+        n_layer=n_layer,
+        n_head=n_head,
+        n_embd=n_embd,
+        bias=bias,
+    )
+
+
+def load_gpt_from_checkpoint(
+    checkpoint_path: str | Path | None = None,
+    map_location: str | torch.device = "cpu",
+    config: GPTConfig | dict[str, Any] | None = None,
+) -> GPT:
+    """Khởi tạo và nạp trọng số ``GPT`` từ checkpoint Pre-train hoặc SFT.
+
+    Tương thích trực tiếp với hợp đồng ``--model-import src.models.gpt:load_gpt_from_checkpoint``
+    trong ``src/train/sft.py`` của Thành viên A (gọi ``factory(checkpoint_path=..., map_location=...)``).
+    """
+    if checkpoint_path is None:
+        resolved_cfg = _coerce_gpt_config(config) if config is not None else GPTConfig()
+        return GPT(resolved_cfg).to(map_location)
+
+    ckpt_file = Path(checkpoint_path)
+    if not ckpt_file.is_file():
+        raise FileNotFoundError(f"Không tìm thấy checkpoint GPT: {ckpt_file}")
+
+    payload = torch.load(ckpt_file, map_location=map_location, weights_only=False)
+    if not isinstance(payload, dict):
+        raise TypeError(
+            f"Định dạng checkpoint không hợp lệ (kỳ vọng dict, nhận được {type(payload)!r})."
+        )
+
+    raw_sd: dict[str, Any] | None = None
+    for key in ("model_state_dict", "model", "state_dict"):
+        candidate = payload.get(key)
+        if isinstance(candidate, dict):
+            raw_sd = candidate
+            break
+    if raw_sd is None:
+        if payload and all(isinstance(v, torch.Tensor) for v in payload.values()):
+            raw_sd = payload
+        else:
+            raise ValueError(
+                "Không tìm thấy 'model_state_dict', 'model' hoặc 'state_dict' trong checkpoint."
+            )
+
+    state_dict = _strip_checkpoint_prefixes(raw_sd)
+
+    resolved_cfg: GPTConfig | None = None
+    if config is not None:
+        resolved_cfg = _coerce_gpt_config(config)
+    else:
+        for cfg_key in ("config", "model_config"):
+            cfg_candidate = payload.get(cfg_key)
+            if isinstance(cfg_candidate, dict) and any(
+                arch_k in cfg_candidate for arch_k in ("n_layer", "n_embd", "d_model")
+            ):
+                resolved_cfg = _coerce_gpt_config(cfg_candidate)
+                break
+        if resolved_cfg is None:
+            resolved_cfg = _infer_config_from_state_dict(state_dict)
+
+    model = GPT(resolved_cfg)
+    model.load_state_dict(state_dict, strict=True)
+    return model.to(map_location)
