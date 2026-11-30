@@ -325,26 +325,27 @@ GPT-2 đạt kết quả zero-shot dẫn đầu trên 7/8 tập dữ liệu ngô
 
 ---
 
-## 4. Kết quả Thực nghiệm Thực tế trên Cụm GPU Kaggle T4 x2 (Zero-Fabrication)
+## 5. Kết quả Thực nghiệm Thực tế trên Cụm GPU Kaggle T4 x2 (Zero-Fabrication)
 
 Toàn bộ các số liệu dưới đây được đo đạc trực tiếp từ các phiên chạy tự động trên cụm máy ảo Kaggle kép (GPU Nvidia Tesla T4 x2, DDP backend NCCL, PyTorch 2.6.0+cu124) trên tập dữ liệu chuẩn hóa của Thành viên A (`mini-gpt-vi-data`, 16,384 từ vựng BPE, độ dài ngữ cảnh $T=256$, `batch_size = 32`, `grad_accum_steps = 4`, tương đương $65{,}536$ tokens/bước).
 
-### 4.1. Bảng Tổng hợp So sánh Mô hình Cơ sở (Baselines) và Mini-GPT
+### 5.1. Bảng Tổng hợp So sánh Mô hình Cơ sở (Baselines) và Mini-GPT
 
 | Mô hình | Số tham số | Tokens huấn luyện | Test Loss (nats) | Test PPL (↓) | Test BPC (↓) | Thời gian chạy | Ghi chú kiến trúc |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | **LSTM (2 tầng)** | ~12.0M | ~20.5M tokens (5,000 steps) | 4.9325 | 138.73 | 1.9230 | 3,203 s (~53.4 min) | Baseline tuần tự, context 256, embedding 512, hidden 512 |
-| **3-gram Kneser-Ney** | — | Toàn bộ tập Train | 4.0977 | 60.20 | 1.5975 | ~3.5 min (CPU) | Baseline thống kê N-gram n-gram với làm mịn Kneser-Ney |
+| **3-gram Kneser-Ney** | — | Toàn bộ tập Train | 4.0976 | 60.20 | 1.5975 | 885.8 s train (~14.8 min) + 157.0 s eval (~2.6 min) | Baseline thống kê 3-gram với làm mịn Kneser-Ney |
 | **Mini-GPT-3M** | 2.92M | 220.2M tokens (1 epoch, 3,360 steps) | 4.3301 | 75.95 | 1.6881 | 732 s (~12.2 min) | 4 layers, 4 heads, d=128 (Pre-LN, Tied, Scaled) |
 | **Mini-GPT-20M (Bản chính)** | **20.55M** | **440.4M tokens (2 epochs, 6,720 steps)** | **3.1789** | **24.02** | **1.2393** | 4,463 s (~74.4 min) | 8 layers, 6 heads, d=384 (Pre-LN, Tied, Scaled) |
 
 > **Nhận xét cốt lõi:**
 > 1. Mô hình chính **Mini-GPT-20M** vượt trội áp đảo toàn bộ các mô hình cơ sở: giảm Test PPL từ **138.73** (LSTM) và **60.20** (3-gram) xuống chỉ còn **24.02** (tốt hơn LSTM **5.77 lần**, tốt hơn 3-gram **2.51 lần**).
 > 2. Về chỉ số Bits-per-character (BPC), Mini-GPT-20M đạt **1.2393 BPC**, nén văn bản tiếng Việt hiệu quả hơn hẳn LSTM (1.9230 BPC) và 3-gram (1.5975 BPC).
+> 3. **Kiểm chứng độc lập của Thành viên C** ([`results/gpt_20m_eval.json`](../results/gpt_20m_eval.json) & [`results/gpt_gen_eval.json`](../results/gpt_gen_eval.json)): xác nhận trên toàn bộ tập test và validation (`test_loss = 3.1789`, `test_ppl = 24.02`, `test_bpc = 1.2394`, `val_loss = 3.2013` trên toàn bộ `val.bin`), đồng thời đạt `distinct_1 = 0.2842`, `distinct_2 = 0.6553`, `rep_4 = 0.1174` trên 50 prompt chuẩn (`T = 0.8, top_k = 40, top_p = 0.9, max_new_tokens = 80`).
 
 ---
 
-### 4.2. Thực nghiệm Quy luật Tỷ lệ (Scaling Law Suite — 1 Epoch, 220.2M Tokens)
+### 5.2. Thực nghiệm Quy luật Tỷ lệ (Scaling Law Suite — 1 Epoch, 220.2M Tokens)
 
 Khảo sát nhất quán 5 quy mô kiến trúc được huấn luyện cùng số bước ($3{,}360$ steps), cùng số token ($220{,}200{,}960$), cùng tốc độ học cực đại ($\text{lr} = 6 \times 10^{-4}$):
 
@@ -370,7 +371,7 @@ Hệ số xác định $R^2 = 0.9974$ tiệm cận $1.0$ chứng minh tổn th�
 
 ---
 
-### 4.3. Thực nghiệm Phân rã Kiến trúc (Micro-Ablation Study trên GPT-3M, 1,500 Steps)
+### 5.3. Thực nghiệm Phân rã Kiến trúc (Micro-Ablation Study trên GPT-3M, 1,500 Steps)
 
 Nhằm kiểm chứng tính đúng đắn của từng quyết định thiết kế kiến trúc, nhóm tiến hành 4 thí nghiệm phân rã trên cùng kiến trúc cơ sở `GPT-3M`, cùng ngân sách huấn luyện $1{,}500$ bước ($98{,}304{,}000$ tokens):
 
@@ -383,12 +384,12 @@ Nhằm kiểm chứng tính đúng đắn của từng quyết định thiết k
 
 #### Phân tích Cơ chế Kỹ thuật từ Thực nghiệm:
 1. **Pre-LN vs. Post-LN:** Post-LN làm tăng đáng kể Test Loss ($\Delta = +0.1887$) và đẩy PPL từ $120.02$ lên $144.93$. Lý do: Trong Post-LN, gradient lan truyền ngược phải đi qua các lớp LayerNorm bị chuẩn hóa liên tiếp, làm suy giảm tín hiệu gradient ở các tầng đầu (vanishing gradient), trong khi Pre-LN bảo toàn đường dẫn thẳng (identity shortcut path) trong toàn bộ mạng.
-2. **Untied Weights vs. Tied Weights:** Untied weights giảm nhẹ loss (từ $4.7876$ xuống $4.6221$) do mô hình được bổ sung thêm $16{,}000 \times 128 = 2{,}048{,}000$ tham số độc lập ở tầng ra (tổng tham số tăng từ 2.92M lên 5.01M, tức tăng **71.9%**). Tuy nhiên, xét về hiệu quả tham số (parameter efficiency), kỹ thuật Tied Weights giữ nguyên hiệu năng tương đương khi dung lượng mô hình lớn và tiết kiệm bộ nhớ đáng kể ($6.29\text{MB}$ trọng số trên 3M và $25.1\text{MB}$ trên 20M).
+2. **Untied Weights vs. Tied Weights:** Untied weights giảm nhẹ loss (từ $4.7876$ xuống $4.6221$) do mô hình được bổ sung thêm $16{,}384 \times 128 = 2{,}097{,}152$ tham số độc lập ở tầng ra (tổng tham số tăng từ 2.92M lên 5.01M, tức tăng **71.9%**). Tuy nhiên, xét về hiệu quả tham số (parameter efficiency), kỹ thuật Tied Weights giữ nguyên hiệu năng tương đương khi dung lượng mô hình lớn và tiết kiệm bộ nhớ đáng kể (~8.00 MB FP32 trọng số trên 3M và ~24.00 MB FP32 trên 20M).
 3. **Residual Init Scaling:** Thu nhỏ độ lệch chuẩn khởi tạo theo $0.02/\sqrt{2L}$ giúp Test Loss giảm từ $4.8126$ xuống $4.7876$ (PPL giảm $3.03$ điểm). Điều này xác nhận rằng việc kiểm soát phương sai tích lũy qua $2L$ phép cộng phần dư là cần thiết ngay cả với mô hình nhỏ $L=4$, và càng có ý nghĩa quyết định sống còn với các mô hình sâu hơn ($L=8$ và $L=12$).
 
 ---
 
-### 4.4. Tệp Dữ liệu và Biểu đồ Khoa học Xuất bản (Artifacts)
+### 5.4. Tệp Dữ liệu và Biểu đồ Khoa học Xuất bản (Artifacts)
 
 Tất cả các tệp dữ liệu gốc và biểu đồ trực quan hóa vector hóa đã được xuất bản đồng bộ trong thư mục dự án:
 - **Tệp bảng số liệu CSV & JSON:**
