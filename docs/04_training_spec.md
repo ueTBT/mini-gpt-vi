@@ -396,9 +396,56 @@ Tất cả các tệp dữ liệu gốc và biểu đồ trực quan hóa vector
   - [`results/week4_scaling_summary.csv`](../results/week4_scaling_summary.csv): Toàn bộ cấu hình và chỉ số 5 mô hình Scaling Law.
   - [`results/week4_ablation_summary.csv`](../results/week4_ablation_summary.csv): Toàn bộ cấu hình và chỉ số 4 mô hình Micro-Ablation.
   - [`results/gpt_results.json`](../results/gpt_results.json): Lịch sử huấn luyện đầy đủ 6,720 bước và đánh giá Test tập phục vụ liên kết với Thành viên C.
+  - [`results/sampling_grid/sampling_grid_summary.csv`](../results/sampling_grid/sampling_grid_summary.csv) & [`sampling_grid_results.json`](../results/sampling_grid/sampling_grid_results.json): Kết quả lưới Sampling 12 cấu hình × 50 prompt trên `GPT-20M` (`600` mẫu).
+  - [`results/sampling_grid/gpt_pretrain_combo_for_human_eval.json`](../results/sampling_grid/gpt_pretrain_combo_for_human_eval.json): 50 mẫu ở cấu hình tham chiếu `(T=0.8, Top-p=0.9)` theo schema tương thích `src/analysis/human_eval.py`.
+  - [`results/sampling_grid/attention_analysis_summary.json`](../results/sampling_grid/attention_analysis_summary.json): Thống kê định lượng toàn bộ `8 × 6 = 48` attention head trên các câu tiếng Việt mẫu.
 - **Biểu đồ đồ án khoa học (`report/figures/`):**
   - [`report/figures/scaling_law.png`](../report/figures/scaling_law.png) (và `.pdf`): Biểu đồ đường cong Power-Law log-log và diễn tiến PPL/BPC theo quy mô.
   - [`report/figures/ablation_study.png`](../report/figures/ablation_study.png) (và `.pdf`): Biểu đồ cột so sánh chi tiết 4 biến thể phân rã kiến trúc.
   - [`report/figures/training_curves.png`](../report/figures/training_curves.png) (và `.pdf`): Biểu đồ so sánh đường cong loss giữa LSTM, Mini-GPT và mốc NLL của 3-gram.
   - [`report/figures/ppl_bpc_comparison.png`](../report/figures/ppl_bpc_comparison.png) (và `.pdf`): So sánh cột PPL và BPC trên tập Test giữa 3-gram, LSTM và Mini-GPT.
+  - [`report/figures/sampling_grid.png`](../report/figures/sampling_grid.png) (và `.pdf`): Biểu đồ tách biến 3 panel ảnh hưởng của Temperature, Top-$k$, Top-$p$ và tổ hợp thực dụng lên `Distinct-1/2` và `Rep-4`.
+  - [`report/figures/attention_maps.png`](../report/figures/attention_maps.png) & [`report/figures/attention_head_summary.png`](../report/figures/attention_head_summary.png) (và `.pdf`): Bản đồ nhiệt Causal Self-Attention tiếng Việt và phân tầng chuyên môn hóa các head.
+
+---
+
+### 5.5. Thực nghiệm Lưới Suy luận Sampling Có Kiểm soát (Tuần 5 — `GPT-20M`, 50 Prompts × 12 Cấu hình)
+
+Thực hiện bằng [`src/train/sample_grid.py`](../src/train/sample_grid.py) trên checkpoint cuối `gpt_20m_ckpt_best.pt` (`20,552,064` tham số), sử dụng `tokenizer.json` đóng băng của Thành viên A (`V=16,384`, `eos_token_id=1`), 50 prompt cố định từ [`src/eval/eval_prompts.json`](../src/eval/eval_prompts.json), `max_new_tokens=128`, `seed=42` (reset theo `seed + prompt_id` giúp mọi cấu hình độc lập thứ tự), `use_cache=True` trên CPU (`545.9s` cho toàn bộ 600 mẫu).
+
+| Nhóm khảo sát | Cấu hình | $T$ | Top-$k$ | Top-$p$ | Distinct-1 (↑) | Distinct-2 (↑) | Rep-4 (↓) | Avg Tokens | Tỷ lệ dừng EOS |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Greedy** | `greedy` | `0.0` | `—` | `—` | 0.0779 | 0.1402 | **0.8091** | 122.16 | 6.0% |
+| **Temperature** | `temp_0.5` | `0.5` | `—` | `1.0` | 0.1896 | 0.4534 | 0.3339 | 117.24 | 18.0% |
+| *(tắt $k, p$)* | `temp_0.8` | `0.8` | `—` | `1.0` | 0.2906 | 0.7304 | 0.0618 | 117.44 | 14.0% |
+| | `temp_1.0` | `1.0` | `—` | `1.0` | 0.4019 | 0.8953 | 0.0050 | 116.52 | 16.0% |
+| | `temp_1.2` | `1.2` | `—` | `1.0` | **0.4779** | **0.9613** | 0.0009 | 115.76 | 14.0% |
+| **Top-$k$** | `topk_10` | `1.0` | `10` | `1.0` | 0.2468 | 0.6431 | 0.0924 | 103.08 | 30.0% |
+| *($T=1.0$)* | `topk_40` | `1.0` | `40` | `1.0` | 0.2900 | 0.7753 | 0.0259 | 107.72 | 26.0% |
+| | `topk_100` | `1.0` | `100` | `1.0` | 0.3248 | 0.8288 | 0.0204 | 105.98 | 28.0% |
+| **Top-$p$** | `topp_0.8` | `1.0` | `—` | `0.8` | 0.3084 | 0.8000 | 0.0250 | 109.52 | 22.0% |
+| *($T=1.0$)* | `topp_0.9` | `1.0` | `—` | `0.9` | 0.3343 | 0.8349 | 0.0208 | 109.48 | 22.0% |
+| | `topp_0.95` | `1.0` | `—` | `0.95` | 0.3481 | 0.8572 | 0.0114 | 115.06 | 12.0% |
+| **Tổ hợp** | `combo_t0.8_p0.9` | `0.8` | `—` | `0.9` | 0.2673 | 0.6685 | 0.1119 | 113.62 | 18.0% |
+
+#### Phân tích Cơ chế & Đánh đổi Diversity–Repetition:
+1. **Thoái hóa lặp từ ở Greedy Decoding (Holtzman et al., 2020):** Tại $T=0.0$, mô hình rơi vào vòng lặp cụm từ nặng (`Rep-4 = 0.8091`, riêng nhóm `explanation` lên tới `0.8285`), khiến `Distinct-1` chỉ còn `0.0779`. Ví dụ thực tế trên prompt `#21` (*"Giải thích ngắn gọn khái niệm học máy (Machine Learning) là gì."*), Greedy lặp vô tận cụm *"các nhà nghiên cứu đã chỉ ra rằng..."*; còn trên prompt `#11` (*"Thủ đô của Việt Nam là thành phố nào?"*), mô hình bị thiên lệch văn phong bài hành chính Wikipedia (*"Phường Tân Thành được chia thành 7 khu phố: 1, 2, 3, 4, 5, 5, 5, 6, 6, 7, 7, 7..."*).
+2. **Tác động tách biến của Temperature:** Khi tăng $T$ từ `0.5` $\to$ `0.8` $\to$ `1.0`, lặp 4-gram giảm hơn 54 lần (từ `0.3339` xuống `0.0050`), trong khi `Distinct-2` tăng gấp đôi (từ `0.4534` lên `0.8953`). Tuy nhiên khi đẩy lên $T=1.2$, dù `Distinct-1 = 0.4779` cao nhất, phân phối bị làm phẳng quá mức làm mô hình lấy mẫu trúng từ hiếm lạc ngữ cảnh (VD prompt `#21` sinh *"Một con thằn lằn khan hiếm tác dụng..."*).
+3. **Lọc đuôi phân phối bằng Top-$k$ và Nucleus Top-$p$:** Ở $T=1.0$, Top-$k$ cắt cứng số lượng ứng viên (với `k=40`: `Distinct-2 = 0.7753, Rep-4 = 0.0259`), còn Nucleus Top-$p$ điều chỉnh linh hoạt kích thước tập ứng viên theo entropy từng bước (`topp_0.9` đạt `Distinct-2 = 0.8349, Rep-4 = 0.0208`), giảm mạnh nguy cơ rơi vào đuôi dài vô nghĩa so với lấy mẫu $T \ge 1.0$ không lọc.
+4. **Cơ sở chọn cấu hình mặc định Demo:** Tổ hợp `(T=0.8, Top-p=0.9)` (`combo_t0.8_p0.9`) đạt điểm cân bằng giữa độ mạch lạc văn phong tự nhiên (`Distinct-1 = 0.2673, Distinct-2 = 0.6685`) và kiểm soát lặp (`Rep-4 = 0.1119`), đồng thời khớp sát kết quả đánh giá độc lập của Thành viên C trên `max_new_tokens=80` (`Distinct-1 = 0.2842, Distinct-2 = 0.6553, Rep-4 = 0.1174`). Đồng thời, sự lệch hướng câu trả lời ở các prompt hỏi-đáp (`#11`, `#21`) khẳng định vai trò thiết yếu của bước Instruction-Tuning (`sft.py`) do Thành viên A đảm nhiệm.
+
+---
+
+### 5.6. Trực quan hóa và Phân tích Attention Map Tiếng Việt (Tuần 5)
+
+Sử dụng `GPT.forward(..., return_attn_weights=True)` trên 3 câu tiếng Việt đại diện (`"Trí tuệ nhân tạo đang thay đổi cách con người làm việc."`, `"Thủ đô của Việt Nam là thành phố nào?"`, `"Các bạn sinh viên tình nguyện vẫn có mặt từ sớm để hỗ trợ thí sinh."`), hệ thống tính chỉ số định lượng cho toàn bộ `8 × 6 = 48` head và phát hiện sự chuyên môn hóa rõ rệt giữa các tầng:
+
+| Head đại diện | Vai trò chuyên môn hóa | `prev_token_score` | `long_range_score` | `bos_anchor_score` | Entropy chuẩn hóa $H$ | Diễn giải ngữ nghĩa tiếng Việt |
+| :--- | :--- | :---: | :---: | :---: | :---: | :--- |
+| **`L3·H1`** | **Cục bộ / Từ ghép ($t-1$)** | **0.9031** | 0.0053 | 0.1048 | 0.0783 | Gần như toàn bộ trọng số (~90.3%) dồn vào token liền trước $t-1$, giúp ghép âm tiết tiếng Việt thành từ ghép hai âm tiết (*"Tr"+"í"*, *"tuệ"*, *"nhân"+"tạo"*, *"sinh"+"viên"*, *"Thủ"+"đô"*). |
+| **`L5·H5`** | **Ngữ cảnh xa ($j \le t-3$)** | 0.1714 | **0.5179** | 0.2172 | 0.7563 | Phân phối trọng số (~51.8%) về các thực từ quan trọng ở xa phía trước (VD: *"làm"* / *"việc"* chú ý ngược lại *"nhân"* / *"tạo"*; *"nào"* chú ý về *"đô"* / *"Việt"*). |
+| **`L4·H5`** | **Neo đầu câu (BOS Sink)** | 0.0893 | 0.0644 | **0.8707** | 0.2109 | Tập trung ~87.1% trọng số vào vị trí đầu câu $j=0$ (hiện tượng *Attention Sink* ở các tầng giữa–sâu giúp điều tiết khối lượng xác suất dư thừa khi chưa cần truy xuất từ khóa quá khứ). |
+
+Biểu đồ chi tiết được lưu ở định dạng vector `.pdf` và ảnh `.png` 300 DPI tại [`report/figures/attention_maps.png`](../report/figures/attention_maps.png) và [`report/figures/attention_head_summary.png`](../report/figures/attention_head_summary.png).
+
 

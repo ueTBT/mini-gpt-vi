@@ -1,0 +1,1887 @@
+{
+  "num_sentences": 3,
+  "n_layer": 8,
+  "n_head": 6,
+  "selected_heads": [
+    {
+      "layer": 3,
+      "head": 1,
+      "entropy": 0.0783,
+      "prev_token_score": 0.9031,
+      "self_token_score": 0.125,
+      "bos_anchor_score": 0.1048,
+      "long_range_score": 0.0053,
+      "role": "Cục bộ / Từ ghép (t-1)"
+    },
+    {
+      "layer": 5,
+      "head": 5,
+      "entropy": 0.7563,
+      "prev_token_score": 0.1714,
+      "self_token_score": 0.1997,
+      "bos_anchor_score": 0.2172,
+      "long_range_score": 0.5179,
+      "role": "Ngữ cảnh xa (j <= t-3)"
+    },
+    {
+      "layer": 4,
+      "head": 5,
+      "entropy": 0.2109,
+      "prev_token_score": 0.0893,
+      "self_token_score": 0.1334,
+      "bos_anchor_score": 0.8707,
+      "long_range_score": 0.0644,
+      "role": "Neo đầu câu (BOS Sink)"
+    }
+  ],
+  "aggregated_head_stats": [
+    {
+      "layer": 0,
+      "head": 0,
+      "entropy": 0.7712,
+      "prev_token_score": 0.3123,
+      "self_token_score": 0.2325,
+      "bos_anchor_score": 0.2206,
+      "long_range_score": 0.3594
+    },
+    {
+      "layer": 0,
+      "head": 1,
+      "entropy": 0.7841,
+      "prev_token_score": 0.192,
+      "self_token_score": 0.1801,
+      "bos_anchor_score": 0.2137,
+      "long_range_score": 0.5166
+    },
+    {
+      "layer": 0,
+      "head": 2,
+      "entropy": 0.8721,
+      "prev_token_score": 0.2472,
+      "self_token_score": 0.241,
+      "bos_anchor_score": 0.236,
+      "long_range_score": 0.3452
+    },
+    {
+      "layer": 0,
+      "head": 3,
+      "entropy": 0.9848,
+      "prev_token_score": 0.1877,
+      "self_token_score": 0.2134,
+      "bos_anchor_score": 0.2387,
+      "long_range_score": 0.4377
+    },
+    {
+      "layer": 0,
+      "head": 4,
+      "entropy": 0.7308,
+      "prev_token_score": 0.356,
+      "self_token_score": 0.2269,
+      "bos_anchor_score": 0.1943,
+      "long_range_score": 0.344
+    },
+    {
+      "layer": 0,
+      "head": 5,
+      "entropy": 0.7991,
+      "prev_token_score": 0.3038,
+      "self_token_score": 0.1976,
+      "bos_anchor_score": 0.1888,
+      "long_range_score": 0.4203
+    },
+    {
+      "layer": 1,
+      "head": 0,
+      "entropy": 0.8592,
+      "prev_token_score": 0.2336,
+      "self_token_score": 0.1797,
+      "bos_anchor_score": 0.3396,
+      "long_range_score": 0.3188
+    },
+    {
+      "layer": 1,
+      "head": 1,
+      "entropy": 0.9209,
+      "prev_token_score": 0.2107,
+      "self_token_score": 0.2046,
+      "bos_anchor_score": 0.2971,
+      "long_range_score": 0.3679
+    },
+    {
+      "layer": 1,
+      "head": 2,
+      "entropy": 0.7736,
+      "prev_token_score": 0.1692,
+      "self_token_score": 0.1501,
+      "bos_anchor_score": 0.5155,
+      "long_range_score": 0.2737
+    },
+    {
+      "layer": 1,
+      "head": 3,
+      "entropy": 0.8075,
+      "prev_token_score": 0.1975,
+      "self_token_score": 0.1809,
+      "bos_anchor_score": 0.352,
+      "long_range_score": 0.3751
+    },
+    {
+      "layer": 1,
+      "head": 4,
+      "entropy": 0.5258,
+      "prev_token_score": 0.4862,
+      "self_token_score": 0.1318,
+      "bos_anchor_score": 0.2785,
+      "long_range_score": 0.2573
+    },
+    {
+      "layer": 1,
+      "head": 5,
+      "entropy": 0.8229,
+      "prev_token_score": 0.1642,
+      "self_token_score": 0.1688,
+      "bos_anchor_score": 0.4514,
+      "long_range_score": 0.3366
+    },
+    {
+      "layer": 2,
+      "head": 0,
+      "entropy": 0.7362,
+      "prev_token_score": 0.327,
+      "self_token_score": 0.212,
+      "bos_anchor_score": 0.2442,
+      "long_range_score": 0.2635
+    },
+    {
+      "layer": 2,
+      "head": 1,
+      "entropy": 0.6259,
+      "prev_token_score": 0.1376,
+      "self_token_score": 0.1263,
+      "bos_anchor_score": 0.6439,
+      "long_range_score": 0.2235
+    },
+    {
+      "layer": 2,
+      "head": 2,
+      "entropy": 0.6861,
+      "prev_token_score": 0.4198,
+      "self_token_score": 0.2258,
+      "bos_anchor_score": 0.1951,
+      "long_range_score": 0.2218
+    },
+    {
+      "layer": 2,
+      "head": 3,
+      "entropy": 0.8783,
+      "prev_token_score": 0.2295,
+      "self_token_score": 0.1818,
+      "bos_anchor_score": 0.3376,
+      "long_range_score": 0.3003
+    },
+    {
+      "layer": 2,
+      "head": 4,
+      "entropy": 0.7846,
+      "prev_token_score": 0.1966,
+      "self_token_score": 0.1776,
+      "bos_anchor_score": 0.4565,
+      "long_range_score": 0.2498
+    },
+    {
+      "layer": 2,
+      "head": 5,
+      "entropy": 0.638,
+      "prev_token_score": 0.2887,
+      "self_token_score": 0.237,
+      "bos_anchor_score": 0.2738,
+      "long_range_score": 0.2128
+    },
+    {
+      "layer": 3,
+      "head": 0,
+      "entropy": 0.6651,
+      "prev_token_score": 0.24,
+      "self_token_score": 0.2618,
+      "bos_anchor_score": 0.265,
+      "long_range_score": 0.2444
+    },
+    {
+      "layer": 3,
+      "head": 1,
+      "entropy": 0.0783,
+      "prev_token_score": 0.9031,
+      "self_token_score": 0.125,
+      "bos_anchor_score": 0.1048,
+      "long_range_score": 0.0053
+    },
+    {
+      "layer": 3,
+      "head": 2,
+      "entropy": 0.7679,
+      "prev_token_score": 0.1345,
+      "self_token_score": 0.1655,
+      "bos_anchor_score": 0.4918,
+      "long_range_score": 0.3334
+    },
+    {
+      "layer": 3,
+      "head": 3,
+      "entropy": 0.7652,
+      "prev_token_score": 0.2213,
+      "self_token_score": 0.2611,
+      "bos_anchor_score": 0.3399,
+      "long_range_score": 0.2438
+    },
+    {
+      "layer": 3,
+      "head": 4,
+      "entropy": 0.6659,
+      "prev_token_score": 0.3782,
+      "self_token_score": 0.2171,
+      "bos_anchor_score": 0.212,
+      "long_range_score": 0.2164
+    },
+    {
+      "layer": 3,
+      "head": 5,
+      "entropy": 0.4971,
+      "prev_token_score": 0.4469,
+      "self_token_score": 0.2771,
+      "bos_anchor_score": 0.2256,
+      "long_range_score": 0.1197
+    },
+    {
+      "layer": 4,
+      "head": 0,
+      "entropy": 0.8082,
+      "prev_token_score": 0.1806,
+      "self_token_score": 0.2096,
+      "bos_anchor_score": 0.2422,
+      "long_range_score": 0.4785
+    },
+    {
+      "layer": 4,
+      "head": 1,
+      "entropy": 0.7576,
+      "prev_token_score": 0.2424,
+      "self_token_score": 0.1961,
+      "bos_anchor_score": 0.3293,
+      "long_range_score": 0.3441
+    },
+    {
+      "layer": 4,
+      "head": 2,
+      "entropy": 0.722,
+      "prev_token_score": 0.208,
+      "self_token_score": 0.1619,
+      "bos_anchor_score": 0.2287,
+      "long_range_score": 0.4956
+    },
+    {
+      "layer": 4,
+      "head": 3,
+      "entropy": 0.5718,
+      "prev_token_score": 0.2424,
+      "self_token_score": 0.2258,
+      "bos_anchor_score": 0.3276,
+      "long_range_score": 0.2289
+    },
+    {
+      "layer": 4,
+      "head": 4,
+      "entropy": 0.4216,
+      "prev_token_score": 0.5909,
+      "self_token_score": 0.3288,
+      "bos_anchor_score": 0.1339,
+      "long_range_score": 0.0403
+    },
+    {
+      "layer": 4,
+      "head": 5,
+      "entropy": 0.2109,
+      "prev_token_score": 0.0893,
+      "self_token_score": 0.1334,
+      "bos_anchor_score": 0.8707,
+      "long_range_score": 0.0644
+    },
+    {
+      "layer": 5,
+      "head": 0,
+      "entropy": 0.6857,
+      "prev_token_score": 0.1681,
+      "self_token_score": 0.1755,
+      "bos_anchor_score": 0.4736,
+      "long_range_score": 0.3044
+    },
+    {
+      "layer": 5,
+      "head": 1,
+      "entropy": 0.463,
+      "prev_token_score": 0.2189,
+      "self_token_score": 0.2555,
+      "bos_anchor_score": 0.3768,
+      "long_range_score": 0.2122
+    },
+    {
+      "layer": 5,
+      "head": 2,
+      "entropy": 0.7977,
+      "prev_token_score": 0.2303,
+      "self_token_score": 0.2153,
+      "bos_anchor_score": 0.3392,
+      "long_range_score": 0.294
+    },
+    {
+      "layer": 5,
+      "head": 3,
+      "entropy": 0.5529,
+      "prev_token_score": 0.5396,
+      "self_token_score": 0.1155,
+      "bos_anchor_score": 0.1826,
+      "long_range_score": 0.2728
+    },
+    {
+      "layer": 5,
+      "head": 4,
+      "entropy": 0.7234,
+      "prev_token_score": 0.2022,
+      "self_token_score": 0.1793,
+      "bos_anchor_score": 0.4012,
+      "long_range_score": 0.3195
+    },
+    {
+      "layer": 5,
+      "head": 5,
+      "entropy": 0.7563,
+      "prev_token_score": 0.1714,
+      "self_token_score": 0.1997,
+      "bos_anchor_score": 0.2172,
+      "long_range_score": 0.5179
+    },
+    {
+      "layer": 6,
+      "head": 0,
+      "entropy": 0.7132,
+      "prev_token_score": 0.1548,
+      "self_token_score": 0.1818,
+      "bos_anchor_score": 0.4593,
+      "long_range_score": 0.3161
+    },
+    {
+      "layer": 6,
+      "head": 1,
+      "entropy": 0.439,
+      "prev_token_score": 0.1361,
+      "self_token_score": 0.1569,
+      "bos_anchor_score": 0.657,
+      "long_range_score": 0.2098
+    },
+    {
+      "layer": 6,
+      "head": 2,
+      "entropy": 0.7511,
+      "prev_token_score": 0.1533,
+      "self_token_score": 0.1806,
+      "bos_anchor_score": 0.4765,
+      "long_range_score": 0.3065
+    },
+    {
+      "layer": 6,
+      "head": 3,
+      "entropy": 0.7552,
+      "prev_token_score": 0.2072,
+      "self_token_score": 0.1948,
+      "bos_anchor_score": 0.322,
+      "long_range_score": 0.3514
+    },
+    {
+      "layer": 6,
+      "head": 4,
+      "entropy": 0.8292,
+      "prev_token_score": 0.1558,
+      "self_token_score": 0.2286,
+      "bos_anchor_score": 0.3161,
+      "long_range_score": 0.3974
+    },
+    {
+      "layer": 6,
+      "head": 5,
+      "entropy": 0.2947,
+      "prev_token_score": 0.0975,
+      "self_token_score": 0.1451,
+      "bos_anchor_score": 0.7959,
+      "long_range_score": 0.1207
+    },
+    {
+      "layer": 7,
+      "head": 0,
+      "entropy": 0.609,
+      "prev_token_score": 0.174,
+      "self_token_score": 0.2488,
+      "bos_anchor_score": 0.3419,
+      "long_range_score": 0.3491
+    },
+    {
+      "layer": 7,
+      "head": 1,
+      "entropy": 0.792,
+      "prev_token_score": 0.1611,
+      "self_token_score": 0.2148,
+      "bos_anchor_score": 0.3148,
+      "long_range_score": 0.4223
+    },
+    {
+      "layer": 7,
+      "head": 2,
+      "entropy": 0.7625,
+      "prev_token_score": 0.1587,
+      "self_token_score": 0.2505,
+      "bos_anchor_score": 0.357,
+      "long_range_score": 0.3452
+    },
+    {
+      "layer": 7,
+      "head": 3,
+      "entropy": 0.8135,
+      "prev_token_score": 0.1847,
+      "self_token_score": 0.2054,
+      "bos_anchor_score": 0.266,
+      "long_range_score": 0.4452
+    },
+    {
+      "layer": 7,
+      "head": 4,
+      "entropy": 0.7521,
+      "prev_token_score": 0.2007,
+      "self_token_score": 0.2427,
+      "bos_anchor_score": 0.3327,
+      "long_range_score": 0.3507
+    },
+    {
+      "layer": 7,
+      "head": 5,
+      "entropy": 0.7635,
+      "prev_token_score": 0.162,
+      "self_token_score": 0.206,
+      "bos_anchor_score": 0.4823,
+      "long_range_score": 0.2567
+    }
+  ],
+  "sentences": [
+    {
+      "text": "Trí tuệ nhân tạo đang thay đổi cách con người làm việc.",
+      "num_tokens": 14,
+      "token_ids": [
+        762,
+        325,
+        5525,
+        612,
+        789,
+        938,
+        971,
+        925,
+        665,
+        620,
+        391,
+        544,
+        606,
+        17
+      ],
+      "token_labels": [
+        "Tr",
+        "í",
+        "·tuệ",
+        "·nhân",
+        "·tạo",
+        "·đang",
+        "·thay",
+        "·đổi",
+        "·cách",
+        "·con",
+        "·người",
+        "·làm",
+        "·việc",
+        "."
+      ],
+      "head_stats": [
+        {
+          "layer": 0,
+          "head": 0,
+          "entropy": 0.7672,
+          "prev_token_score": 0.3236,
+          "self_token_score": 0.2041,
+          "bos_anchor_score": 0.1137,
+          "long_range_score": 0.4765
+        },
+        {
+          "layer": 0,
+          "head": 1,
+          "entropy": 0.6966,
+          "prev_token_score": 0.191,
+          "self_token_score": 0.1378,
+          "bos_anchor_score": 0.1445,
+          "long_range_score": 0.6479
+        },
+        {
+          "layer": 0,
+          "head": 2,
+          "entropy": 0.8418,
+          "prev_token_score": 0.3326,
+          "self_token_score": 0.223,
+          "bos_anchor_score": 0.1672,
+          "long_range_score": 0.3244
+        },
+        {
+          "layer": 0,
+          "head": 3,
+          "entropy": 0.9838,
+          "prev_token_score": 0.1879,
+          "self_token_score": 0.2048,
+          "bos_anchor_score": 0.2351,
+          "long_range_score": 0.4479
+        },
+        {
+          "layer": 0,
+          "head": 4,
+          "entropy": 0.6647,
+          "prev_token_score": 0.4073,
+          "self_token_score": 0.2121,
+          "bos_anchor_score": 0.1194,
+          "long_range_score": 0.385
+        },
+        {
+          "layer": 0,
+          "head": 5,
+          "entropy": 0.7888,
+          "prev_token_score": 0.3307,
+          "self_token_score": 0.1977,
+          "bos_anchor_score": 0.1401,
+          "long_range_score": 0.3782
+        },
+        {
+          "layer": 1,
+          "head": 0,
+          "entropy": 0.8857,
+          "prev_token_score": 0.2376,
+          "self_token_score": 0.1898,
+          "bos_anchor_score": 0.2942,
+          "long_range_score": 0.3287
+        },
+        {
+          "layer": 1,
+          "head": 1,
+          "entropy": 0.9117,
+          "prev_token_score": 0.2078,
+          "self_token_score": 0.1964,
+          "bos_anchor_score": 0.307,
+          "long_range_score": 0.3577
+        },
+        {
+          "layer": 1,
+          "head": 2,
+          "entropy": 0.7727,
+          "prev_token_score": 0.1628,
+          "self_token_score": 0.1385,
+          "bos_anchor_score": 0.5192,
+          "long_range_score": 0.2848
+        },
+        {
+          "layer": 1,
+          "head": 3,
+          "entropy": 0.855,
+          "prev_token_score": 0.1827,
+          "self_token_score": 0.1723,
+          "bos_anchor_score": 0.3803,
+          "long_range_score": 0.3658
+        },
+        {
+          "layer": 1,
+          "head": 4,
+          "entropy": 0.4229,
+          "prev_token_score": 0.5808,
+          "self_token_score": 0.1265,
+          "bos_anchor_score": 0.1798,
+          "long_range_score": 0.2646
+        },
+        {
+          "layer": 1,
+          "head": 5,
+          "entropy": 0.7795,
+          "prev_token_score": 0.1505,
+          "self_token_score": 0.1538,
+          "bos_anchor_score": 0.4906,
+          "long_range_score": 0.32
+        },
+        {
+          "layer": 2,
+          "head": 0,
+          "entropy": 0.7051,
+          "prev_token_score": 0.381,
+          "self_token_score": 0.2137,
+          "bos_anchor_score": 0.239,
+          "long_range_score": 0.2207
+        },
+        {
+          "layer": 2,
+          "head": 1,
+          "entropy": 0.594,
+          "prev_token_score": 0.1254,
+          "self_token_score": 0.1125,
+          "bos_anchor_score": 0.6737,
+          "long_range_score": 0.2155
+        },
+        {
+          "layer": 2,
+          "head": 2,
+          "entropy": 0.6562,
+          "prev_token_score": 0.5104,
+          "self_token_score": 0.2366,
+          "bos_anchor_score": 0.119,
+          "long_range_score": 0.2107
+        },
+        {
+          "layer": 2,
+          "head": 3,
+          "entropy": 0.8701,
+          "prev_token_score": 0.2358,
+          "self_token_score": 0.1871,
+          "bos_anchor_score": 0.3238,
+          "long_range_score": 0.2834
+        },
+        {
+          "layer": 2,
+          "head": 4,
+          "entropy": 0.7771,
+          "prev_token_score": 0.185,
+          "self_token_score": 0.1845,
+          "bos_anchor_score": 0.4818,
+          "long_range_score": 0.2316
+        },
+        {
+          "layer": 2,
+          "head": 5,
+          "entropy": 0.6433,
+          "prev_token_score": 0.2797,
+          "self_token_score": 0.2667,
+          "bos_anchor_score": 0.2597,
+          "long_range_score": 0.1959
+        },
+        {
+          "layer": 3,
+          "head": 0,
+          "entropy": 0.7256,
+          "prev_token_score": 0.2377,
+          "self_token_score": 0.2761,
+          "bos_anchor_score": 0.223,
+          "long_range_score": 0.2367
+        },
+        {
+          "layer": 3,
+          "head": 1,
+          "entropy": 0.0271,
+          "prev_token_score": 0.9131,
+          "self_token_score": 0.1451,
+          "bos_anchor_score": 0.0771,
+          "long_range_score": 0.0024
+        },
+        {
+          "layer": 3,
+          "head": 2,
+          "entropy": 0.8023,
+          "prev_token_score": 0.1223,
+          "self_token_score": 0.1454,
+          "bos_anchor_score": 0.4235,
+          "long_range_score": 0.4561
+        },
+        {
+          "layer": 3,
+          "head": 3,
+          "entropy": 0.7383,
+          "prev_token_score": 0.2236,
+          "self_token_score": 0.2752,
+          "bos_anchor_score": 0.3053,
+          "long_range_score": 0.2373
+        },
+        {
+          "layer": 3,
+          "head": 4,
+          "entropy": 0.6589,
+          "prev_token_score": 0.3892,
+          "self_token_score": 0.2412,
+          "bos_anchor_score": 0.1566,
+          "long_range_score": 0.1919
+        },
+        {
+          "layer": 3,
+          "head": 5,
+          "entropy": 0.4849,
+          "prev_token_score": 0.5183,
+          "self_token_score": 0.3104,
+          "bos_anchor_score": 0.1155,
+          "long_range_score": 0.1472
+        },
+        {
+          "layer": 4,
+          "head": 0,
+          "entropy": 0.7913,
+          "prev_token_score": 0.2008,
+          "self_token_score": 0.2127,
+          "bos_anchor_score": 0.2088,
+          "long_range_score": 0.4794
+        },
+        {
+          "layer": 4,
+          "head": 1,
+          "entropy": 0.7834,
+          "prev_token_score": 0.2783,
+          "self_token_score": 0.2312,
+          "bos_anchor_score": 0.2846,
+          "long_range_score": 0.3262
+        },
+        {
+          "layer": 4,
+          "head": 2,
+          "entropy": 0.7459,
+          "prev_token_score": 0.2178,
+          "self_token_score": 0.1467,
+          "bos_anchor_score": 0.2347,
+          "long_range_score": 0.4771
+        },
+        {
+          "layer": 4,
+          "head": 3,
+          "entropy": 0.6039,
+          "prev_token_score": 0.2184,
+          "self_token_score": 0.2217,
+          "bos_anchor_score": 0.2823,
+          "long_range_score": 0.2945
+        },
+        {
+          "layer": 4,
+          "head": 4,
+          "entropy": 0.3282,
+          "prev_token_score": 0.5742,
+          "self_token_score": 0.389,
+          "bos_anchor_score": 0.1121,
+          "long_range_score": 0.035
+        },
+        {
+          "layer": 4,
+          "head": 5,
+          "entropy": 0.1434,
+          "prev_token_score": 0.0803,
+          "self_token_score": 0.1196,
+          "bos_anchor_score": 0.8964,
+          "long_range_score": 0.0488
+        },
+        {
+          "layer": 5,
+          "head": 0,
+          "entropy": 0.597,
+          "prev_token_score": 0.1259,
+          "self_token_score": 0.1422,
+          "bos_anchor_score": 0.595,
+          "long_range_score": 0.2701
+        },
+        {
+          "layer": 5,
+          "head": 1,
+          "entropy": 0.531,
+          "prev_token_score": 0.2048,
+          "self_token_score": 0.2407,
+          "bos_anchor_score": 0.3713,
+          "long_range_score": 0.2612
+        },
+        {
+          "layer": 5,
+          "head": 2,
+          "entropy": 0.7993,
+          "prev_token_score": 0.2709,
+          "self_token_score": 0.1967,
+          "bos_anchor_score": 0.3222,
+          "long_range_score": 0.2739
+        },
+        {
+          "layer": 5,
+          "head": 3,
+          "entropy": 0.501,
+          "prev_token_score": 0.5588,
+          "self_token_score": 0.1148,
+          "bos_anchor_score": 0.1624,
+          "long_range_score": 0.2473
+        },
+        {
+          "layer": 5,
+          "head": 4,
+          "entropy": 0.7281,
+          "prev_token_score": 0.2196,
+          "self_token_score": 0.146,
+          "bos_anchor_score": 0.3732,
+          "long_range_score": 0.3837
+        },
+        {
+          "layer": 5,
+          "head": 5,
+          "entropy": 0.7187,
+          "prev_token_score": 0.1931,
+          "self_token_score": 0.2106,
+          "bos_anchor_score": 0.2043,
+          "long_range_score": 0.4879
+        },
+        {
+          "layer": 6,
+          "head": 0,
+          "entropy": 0.6537,
+          "prev_token_score": 0.153,
+          "self_token_score": 0.1562,
+          "bos_anchor_score": 0.4988,
+          "long_range_score": 0.3013
+        },
+        {
+          "layer": 6,
+          "head": 1,
+          "entropy": 0.3539,
+          "prev_token_score": 0.0997,
+          "self_token_score": 0.1503,
+          "bos_anchor_score": 0.7648,
+          "long_range_score": 0.1246
+        },
+        {
+          "layer": 6,
+          "head": 2,
+          "entropy": 0.7352,
+          "prev_token_score": 0.154,
+          "self_token_score": 0.1752,
+          "bos_anchor_score": 0.4906,
+          "long_range_score": 0.2973
+        },
+        {
+          "layer": 6,
+          "head": 3,
+          "entropy": 0.7088,
+          "prev_token_score": 0.1788,
+          "self_token_score": 0.1762,
+          "bos_anchor_score": 0.3451,
+          "long_range_score": 0.4133
+        },
+        {
+          "layer": 6,
+          "head": 4,
+          "entropy": 0.8056,
+          "prev_token_score": 0.1688,
+          "self_token_score": 0.2141,
+          "bos_anchor_score": 0.2868,
+          "long_range_score": 0.4654
+        },
+        {
+          "layer": 6,
+          "head": 5,
+          "entropy": 0.1905,
+          "prev_token_score": 0.0826,
+          "self_token_score": 0.1282,
+          "bos_anchor_score": 0.8649,
+          "long_range_score": 0.0724
+        },
+        {
+          "layer": 7,
+          "head": 0,
+          "entropy": 0.7562,
+          "prev_token_score": 0.1937,
+          "self_token_score": 0.2831,
+          "bos_anchor_score": 0.3069,
+          "long_range_score": 0.3344
+        },
+        {
+          "layer": 7,
+          "head": 1,
+          "entropy": 0.7445,
+          "prev_token_score": 0.1634,
+          "self_token_score": 0.2209,
+          "bos_anchor_score": 0.286,
+          "long_range_score": 0.4664
+        },
+        {
+          "layer": 7,
+          "head": 2,
+          "entropy": 0.7197,
+          "prev_token_score": 0.1572,
+          "self_token_score": 0.2558,
+          "bos_anchor_score": 0.3654,
+          "long_range_score": 0.3479
+        },
+        {
+          "layer": 7,
+          "head": 3,
+          "entropy": 0.8075,
+          "prev_token_score": 0.1775,
+          "self_token_score": 0.2265,
+          "bos_anchor_score": 0.3053,
+          "long_range_score": 0.4101
+        },
+        {
+          "layer": 7,
+          "head": 4,
+          "entropy": 0.8352,
+          "prev_token_score": 0.2008,
+          "self_token_score": 0.2796,
+          "bos_anchor_score": 0.2882,
+          "long_range_score": 0.338
+        },
+        {
+          "layer": 7,
+          "head": 5,
+          "entropy": 0.8238,
+          "prev_token_score": 0.1474,
+          "self_token_score": 0.2285,
+          "bos_anchor_score": 0.4137,
+          "long_range_score": 0.3037
+        }
+      ]
+    },
+    {
+      "text": "Thủ đô của Việt Nam là thành phố nào?",
+      "num_tokens": 10,
+      "token_ids": [
+        6264,
+        1080,
+        307,
+        656,
+        538,
+        309,
+        431,
+        809,
+        1174,
+        34
+      ],
+      "token_labels": [
+        "Thủ",
+        "·đô",
+        "·của",
+        "·Việt",
+        "·Nam",
+        "·là",
+        "·thành",
+        "·phố",
+        "·nào",
+        "?"
+      ],
+      "head_stats": [
+        {
+          "layer": 0,
+          "head": 0,
+          "entropy": 0.7266,
+          "prev_token_score": 0.3367,
+          "self_token_score": 0.2679,
+          "bos_anchor_score": 0.3469,
+          "long_range_score": 0.2335
+        },
+        {
+          "layer": 0,
+          "head": 1,
+          "entropy": 0.8207,
+          "prev_token_score": 0.1802,
+          "self_token_score": 0.2415,
+          "bos_anchor_score": 0.3616,
+          "long_range_score": 0.3453
+        },
+        {
+          "layer": 0,
+          "head": 2,
+          "entropy": 0.9068,
+          "prev_token_score": 0.2137,
+          "self_token_score": 0.2778,
+          "bos_anchor_score": 0.3357,
+          "long_range_score": 0.2836
+        },
+        {
+          "layer": 0,
+          "head": 3,
+          "entropy": 0.9876,
+          "prev_token_score": 0.2164,
+          "self_token_score": 0.2547,
+          "bos_anchor_score": 0.2708,
+          "long_range_score": 0.3604
+        },
+        {
+          "layer": 0,
+          "head": 4,
+          "entropy": 0.7556,
+          "prev_token_score": 0.349,
+          "self_token_score": 0.2853,
+          "bos_anchor_score": 0.3312,
+          "long_range_score": 0.1805
+        },
+        {
+          "layer": 0,
+          "head": 5,
+          "entropy": 0.7587,
+          "prev_token_score": 0.3214,
+          "self_token_score": 0.2129,
+          "bos_anchor_score": 0.2958,
+          "long_range_score": 0.3738
+        },
+        {
+          "layer": 1,
+          "head": 0,
+          "entropy": 0.841,
+          "prev_token_score": 0.2428,
+          "self_token_score": 0.2011,
+          "bos_anchor_score": 0.4275,
+          "long_range_score": 0.2676
+        },
+        {
+          "layer": 1,
+          "head": 1,
+          "entropy": 0.8839,
+          "prev_token_score": 0.2502,
+          "self_token_score": 0.2398,
+          "bos_anchor_score": 0.3601,
+          "long_range_score": 0.276
+        },
+        {
+          "layer": 1,
+          "head": 2,
+          "entropy": 0.7447,
+          "prev_token_score": 0.1891,
+          "self_token_score": 0.1811,
+          "bos_anchor_score": 0.5824,
+          "long_range_score": 0.1996
+        },
+        {
+          "layer": 1,
+          "head": 3,
+          "entropy": 0.7706,
+          "prev_token_score": 0.2442,
+          "self_token_score": 0.2312,
+          "bos_anchor_score": 0.3122,
+          "long_range_score": 0.3448
+        },
+        {
+          "layer": 1,
+          "head": 4,
+          "entropy": 0.5979,
+          "prev_token_score": 0.4578,
+          "self_token_score": 0.1569,
+          "bos_anchor_score": 0.3784,
+          "long_range_score": 0.2047
+        },
+        {
+          "layer": 1,
+          "head": 5,
+          "entropy": 0.8462,
+          "prev_token_score": 0.1997,
+          "self_token_score": 0.2129,
+          "bos_anchor_score": 0.4691,
+          "long_range_score": 0.2766
+        },
+        {
+          "layer": 2,
+          "head": 0,
+          "entropy": 0.7719,
+          "prev_token_score": 0.2946,
+          "self_token_score": 0.2137,
+          "bos_anchor_score": 0.2745,
+          "long_range_score": 0.3253
+        },
+        {
+          "layer": 2,
+          "head": 1,
+          "entropy": 0.5508,
+          "prev_token_score": 0.1593,
+          "self_token_score": 0.1543,
+          "bos_anchor_score": 0.7198,
+          "long_range_score": 0.1493
+        },
+        {
+          "layer": 2,
+          "head": 2,
+          "entropy": 0.7194,
+          "prev_token_score": 0.3387,
+          "self_token_score": 0.226,
+          "bos_anchor_score": 0.3209,
+          "long_range_score": 0.2228
+        },
+        {
+          "layer": 2,
+          "head": 3,
+          "entropy": 0.8644,
+          "prev_token_score": 0.2445,
+          "self_token_score": 0.1892,
+          "bos_anchor_score": 0.4246,
+          "long_range_score": 0.2472
+        },
+        {
+          "layer": 2,
+          "head": 4,
+          "entropy": 0.818,
+          "prev_token_score": 0.2187,
+          "self_token_score": 0.1923,
+          "bos_anchor_score": 0.4626,
+          "long_range_score": 0.2557
+        },
+        {
+          "layer": 2,
+          "head": 5,
+          "entropy": 0.6816,
+          "prev_token_score": 0.2903,
+          "self_token_score": 0.2299,
+          "bos_anchor_score": 0.2919,
+          "long_range_score": 0.2468
+        },
+        {
+          "layer": 3,
+          "head": 0,
+          "entropy": 0.6698,
+          "prev_token_score": 0.2119,
+          "self_token_score": 0.2359,
+          "bos_anchor_score": 0.2922,
+          "long_range_score": 0.3825
+        },
+        {
+          "layer": 3,
+          "head": 1,
+          "entropy": 0.1478,
+          "prev_token_score": 0.8792,
+          "self_token_score": 0.1052,
+          "bos_anchor_score": 0.1745,
+          "long_range_score": 0.0121
+        },
+        {
+          "layer": 3,
+          "head": 2,
+          "entropy": 0.7351,
+          "prev_token_score": 0.1778,
+          "self_token_score": 0.2228,
+          "bos_anchor_score": 0.5539,
+          "long_range_score": 0.1998
+        },
+        {
+          "layer": 3,
+          "head": 3,
+          "entropy": 0.7747,
+          "prev_token_score": 0.2243,
+          "self_token_score": 0.231,
+          "bos_anchor_score": 0.452,
+          "long_range_score": 0.2418
+        },
+        {
+          "layer": 3,
+          "head": 4,
+          "entropy": 0.6796,
+          "prev_token_score": 0.3863,
+          "self_token_score": 0.1875,
+          "bos_anchor_score": 0.3733,
+          "long_range_score": 0.1824
+        },
+        {
+          "layer": 3,
+          "head": 5,
+          "entropy": 0.5326,
+          "prev_token_score": 0.3297,
+          "self_token_score": 0.2349,
+          "bos_anchor_score": 0.4291,
+          "long_range_score": 0.0977
+        },
+        {
+          "layer": 4,
+          "head": 0,
+          "entropy": 0.7811,
+          "prev_token_score": 0.2039,
+          "self_token_score": 0.2119,
+          "bos_anchor_score": 0.3214,
+          "long_range_score": 0.4194
+        },
+        {
+          "layer": 4,
+          "head": 1,
+          "entropy": 0.6835,
+          "prev_token_score": 0.2469,
+          "self_token_score": 0.1644,
+          "bos_anchor_score": 0.4802,
+          "long_range_score": 0.278
+        },
+        {
+          "layer": 4,
+          "head": 2,
+          "entropy": 0.6576,
+          "prev_token_score": 0.2358,
+          "self_token_score": 0.2018,
+          "bos_anchor_score": 0.3254,
+          "long_range_score": 0.41
+        },
+        {
+          "layer": 4,
+          "head": 3,
+          "entropy": 0.5947,
+          "prev_token_score": 0.2426,
+          "self_token_score": 0.2023,
+          "bos_anchor_score": 0.4182,
+          "long_range_score": 0.2532
+        },
+        {
+          "layer": 4,
+          "head": 4,
+          "entropy": 0.5929,
+          "prev_token_score": 0.5236,
+          "self_token_score": 0.3117,
+          "bos_anchor_score": 0.2246,
+          "long_range_score": 0.0399
+        },
+        {
+          "layer": 4,
+          "head": 5,
+          "entropy": 0.2984,
+          "prev_token_score": 0.1215,
+          "self_token_score": 0.1732,
+          "bos_anchor_score": 0.8237,
+          "long_range_score": 0.0959
+        },
+        {
+          "layer": 5,
+          "head": 0,
+          "entropy": 0.8663,
+          "prev_token_score": 0.2226,
+          "self_token_score": 0.2265,
+          "bos_anchor_score": 0.3585,
+          "long_range_score": 0.35
+        },
+        {
+          "layer": 5,
+          "head": 1,
+          "entropy": 0.399,
+          "prev_token_score": 0.2369,
+          "self_token_score": 0.3024,
+          "bos_anchor_score": 0.4551,
+          "long_range_score": 0.0932
+        },
+        {
+          "layer": 5,
+          "head": 2,
+          "entropy": 0.7592,
+          "prev_token_score": 0.2619,
+          "self_token_score": 0.2968,
+          "bos_anchor_score": 0.365,
+          "long_range_score": 0.1614
+        },
+        {
+          "layer": 5,
+          "head": 3,
+          "entropy": 0.6311,
+          "prev_token_score": 0.4255,
+          "self_token_score": 0.1273,
+          "bos_anchor_score": 0.2547,
+          "long_range_score": 0.3753
+        },
+        {
+          "layer": 5,
+          "head": 4,
+          "entropy": 0.7507,
+          "prev_token_score": 0.2086,
+          "self_token_score": 0.2326,
+          "bos_anchor_score": 0.402,
+          "long_range_score": 0.2724
+        },
+        {
+          "layer": 5,
+          "head": 5,
+          "entropy": 0.7554,
+          "prev_token_score": 0.1547,
+          "self_token_score": 0.1934,
+          "bos_anchor_score": 0.2668,
+          "long_range_score": 0.5336
+        },
+        {
+          "layer": 6,
+          "head": 0,
+          "entropy": 0.6995,
+          "prev_token_score": 0.1823,
+          "self_token_score": 0.2205,
+          "bos_anchor_score": 0.5087,
+          "long_range_score": 0.2487
+        },
+        {
+          "layer": 6,
+          "head": 1,
+          "entropy": 0.6423,
+          "prev_token_score": 0.225,
+          "self_token_score": 0.2179,
+          "bos_anchor_score": 0.4021,
+          "long_range_score": 0.3803
+        },
+        {
+          "layer": 6,
+          "head": 2,
+          "entropy": 0.7149,
+          "prev_token_score": 0.1542,
+          "self_token_score": 0.1955,
+          "bos_anchor_score": 0.5644,
+          "long_range_score": 0.2484
+        },
+        {
+          "layer": 6,
+          "head": 3,
+          "entropy": 0.8063,
+          "prev_token_score": 0.2262,
+          "self_token_score": 0.2173,
+          "bos_anchor_score": 0.3582,
+          "long_range_score": 0.3017
+        },
+        {
+          "layer": 6,
+          "head": 4,
+          "entropy": 0.8012,
+          "prev_token_score": 0.1662,
+          "self_token_score": 0.257,
+          "bos_anchor_score": 0.4539,
+          "long_range_score": 0.2342
+        },
+        {
+          "layer": 6,
+          "head": 5,
+          "entropy": 0.4612,
+          "prev_token_score": 0.1405,
+          "self_token_score": 0.202,
+          "bos_anchor_score": 0.653,
+          "long_range_score": 0.2167
+        },
+        {
+          "layer": 7,
+          "head": 0,
+          "entropy": 0.4824,
+          "prev_token_score": 0.2265,
+          "self_token_score": 0.3123,
+          "bos_anchor_score": 0.1095,
+          "long_range_score": 0.4701
+        },
+        {
+          "layer": 7,
+          "head": 1,
+          "entropy": 0.8755,
+          "prev_token_score": 0.1654,
+          "self_token_score": 0.2503,
+          "bos_anchor_score": 0.345,
+          "long_range_score": 0.3593
+        },
+        {
+          "layer": 7,
+          "head": 2,
+          "entropy": 0.7713,
+          "prev_token_score": 0.196,
+          "self_token_score": 0.335,
+          "bos_anchor_score": 0.3522,
+          "long_range_score": 0.25
+        },
+        {
+          "layer": 7,
+          "head": 3,
+          "entropy": 0.8233,
+          "prev_token_score": 0.2296,
+          "self_token_score": 0.2261,
+          "bos_anchor_score": 0.203,
+          "long_range_score": 0.4347
+        },
+        {
+          "layer": 7,
+          "head": 4,
+          "entropy": 0.6751,
+          "prev_token_score": 0.2611,
+          "self_token_score": 0.3156,
+          "bos_anchor_score": 0.2293,
+          "long_range_score": 0.3782
+        },
+        {
+          "layer": 7,
+          "head": 5,
+          "entropy": 0.7755,
+          "prev_token_score": 0.211,
+          "self_token_score": 0.2376,
+          "bos_anchor_score": 0.5042,
+          "long_range_score": 0.1845
+        }
+      ]
+    },
+    {
+      "text": "Các bạn sinh viên tình nguyện vẫn có mặt từ sớm để hỗ trợ thí sinh.",
+      "num_tokens": 17,
+      "token_ids": [
+        1185,
+        1549,
+        661,
+        622,
+        996,
+        2913,
+        1017,
+        352,
+        892,
+        427,
+        2217,
+        488,
+        1463,
+        1199,
+        2097,
+        661,
+        17
+      ],
+      "token_labels": [
+        "Các",
+        "·bạn",
+        "·sinh",
+        "·viên",
+        "·tình",
+        "·nguyện",
+        "·vẫn",
+        "·có",
+        "·mặt",
+        "·từ",
+        "·sớm",
+        "·để",
+        "·hỗ",
+        "·trợ",
+        "·thí",
+        "·sinh",
+        "."
+      ],
+      "head_stats": [
+        {
+          "layer": 0,
+          "head": 0,
+          "entropy": 0.8199,
+          "prev_token_score": 0.2765,
+          "self_token_score": 0.2254,
+          "bos_anchor_score": 0.2011,
+          "long_range_score": 0.3683
+        },
+        {
+          "layer": 0,
+          "head": 1,
+          "entropy": 0.835,
+          "prev_token_score": 0.2049,
+          "self_token_score": 0.161,
+          "bos_anchor_score": 0.1349,
+          "long_range_score": 0.5567
+        },
+        {
+          "layer": 0,
+          "head": 2,
+          "entropy": 0.8678,
+          "prev_token_score": 0.1953,
+          "self_token_score": 0.2223,
+          "bos_anchor_score": 0.2052,
+          "long_range_score": 0.4275
+        },
+        {
+          "layer": 0,
+          "head": 3,
+          "entropy": 0.9829,
+          "prev_token_score": 0.1587,
+          "self_token_score": 0.1806,
+          "bos_anchor_score": 0.2102,
+          "long_range_score": 0.5048
+        },
+        {
+          "layer": 0,
+          "head": 4,
+          "entropy": 0.7722,
+          "prev_token_score": 0.3116,
+          "self_token_score": 0.1832,
+          "bos_anchor_score": 0.1324,
+          "long_range_score": 0.4665
+        },
+        {
+          "layer": 0,
+          "head": 5,
+          "entropy": 0.8497,
+          "prev_token_score": 0.2594,
+          "self_token_score": 0.1822,
+          "bos_anchor_score": 0.1306,
+          "long_range_score": 0.509
+        },
+        {
+          "layer": 1,
+          "head": 0,
+          "entropy": 0.8509,
+          "prev_token_score": 0.2205,
+          "self_token_score": 0.1482,
+          "bos_anchor_score": 0.2972,
+          "long_range_score": 0.3601
+        },
+        {
+          "layer": 1,
+          "head": 1,
+          "entropy": 0.9671,
+          "prev_token_score": 0.174,
+          "self_token_score": 0.1777,
+          "bos_anchor_score": 0.2242,
+          "long_range_score": 0.47
+        },
+        {
+          "layer": 1,
+          "head": 2,
+          "entropy": 0.8035,
+          "prev_token_score": 0.1558,
+          "self_token_score": 0.1308,
+          "bos_anchor_score": 0.4449,
+          "long_range_score": 0.3367
+        },
+        {
+          "layer": 1,
+          "head": 3,
+          "entropy": 0.7969,
+          "prev_token_score": 0.1656,
+          "self_token_score": 0.1391,
+          "bos_anchor_score": 0.3636,
+          "long_range_score": 0.4146
+        },
+        {
+          "layer": 1,
+          "head": 4,
+          "entropy": 0.5565,
+          "prev_token_score": 0.4201,
+          "self_token_score": 0.1119,
+          "bos_anchor_score": 0.2774,
+          "long_range_score": 0.3025
+        },
+        {
+          "layer": 1,
+          "head": 5,
+          "entropy": 0.843,
+          "prev_token_score": 0.1425,
+          "self_token_score": 0.1398,
+          "bos_anchor_score": 0.3944,
+          "long_range_score": 0.4132
+        },
+        {
+          "layer": 2,
+          "head": 0,
+          "entropy": 0.7315,
+          "prev_token_score": 0.3055,
+          "self_token_score": 0.2087,
+          "bos_anchor_score": 0.219,
+          "long_range_score": 0.2446
+        },
+        {
+          "layer": 2,
+          "head": 1,
+          "entropy": 0.733,
+          "prev_token_score": 0.1281,
+          "self_token_score": 0.112,
+          "bos_anchor_score": 0.5381,
+          "long_range_score": 0.3057
+        },
+        {
+          "layer": 2,
+          "head": 2,
+          "entropy": 0.6826,
+          "prev_token_score": 0.4102,
+          "self_token_score": 0.2148,
+          "bos_anchor_score": 0.1453,
+          "long_range_score": 0.2319
+        },
+        {
+          "layer": 2,
+          "head": 3,
+          "entropy": 0.9004,
+          "prev_token_score": 0.2081,
+          "self_token_score": 0.1692,
+          "bos_anchor_score": 0.2643,
+          "long_range_score": 0.3702
+        },
+        {
+          "layer": 2,
+          "head": 4,
+          "entropy": 0.7586,
+          "prev_token_score": 0.1861,
+          "self_token_score": 0.156,
+          "bos_anchor_score": 0.4251,
+          "long_range_score": 0.262
+        },
+        {
+          "layer": 2,
+          "head": 5,
+          "entropy": 0.5892,
+          "prev_token_score": 0.2962,
+          "self_token_score": 0.2143,
+          "bos_anchor_score": 0.2697,
+          "long_range_score": 0.1957
+        },
+        {
+          "layer": 3,
+          "head": 0,
+          "entropy": 0.5999,
+          "prev_token_score": 0.2703,
+          "self_token_score": 0.2734,
+          "bos_anchor_score": 0.2797,
+          "long_range_score": 0.1139
+        },
+        {
+          "layer": 3,
+          "head": 1,
+          "entropy": 0.0601,
+          "prev_token_score": 0.917,
+          "self_token_score": 0.1246,
+          "bos_anchor_score": 0.0627,
+          "long_range_score": 0.0014
+        },
+        {
+          "layer": 3,
+          "head": 2,
+          "entropy": 0.7663,
+          "prev_token_score": 0.1033,
+          "self_token_score": 0.1283,
+          "bos_anchor_score": 0.498,
+          "long_range_score": 0.3444
+        },
+        {
+          "layer": 3,
+          "head": 3,
+          "entropy": 0.7827,
+          "prev_token_score": 0.216,
+          "self_token_score": 0.2771,
+          "bos_anchor_score": 0.2625,
+          "long_range_score": 0.2524
+        },
+        {
+          "layer": 3,
+          "head": 4,
+          "entropy": 0.6593,
+          "prev_token_score": 0.359,
+          "self_token_score": 0.2226,
+          "bos_anchor_score": 0.106,
+          "long_range_score": 0.2748
+        },
+        {
+          "layer": 3,
+          "head": 5,
+          "entropy": 0.4737,
+          "prev_token_score": 0.4927,
+          "self_token_score": 0.2861,
+          "bos_anchor_score": 0.1323,
+          "long_range_score": 0.1142
+        },
+        {
+          "layer": 4,
+          "head": 0,
+          "entropy": 0.8522,
+          "prev_token_score": 0.137,
+          "self_token_score": 0.2042,
+          "bos_anchor_score": 0.1965,
+          "long_range_score": 0.5367
+        },
+        {
+          "layer": 4,
+          "head": 1,
+          "entropy": 0.8059,
+          "prev_token_score": 0.202,
+          "self_token_score": 0.1927,
+          "bos_anchor_score": 0.223,
+          "long_range_score": 0.4282
+        },
+        {
+          "layer": 4,
+          "head": 2,
+          "entropy": 0.7625,
+          "prev_token_score": 0.1703,
+          "self_token_score": 0.1371,
+          "bos_anchor_score": 0.1259,
+          "long_range_score": 0.5998
+        },
+        {
+          "layer": 4,
+          "head": 3,
+          "entropy": 0.5168,
+          "prev_token_score": 0.2661,
+          "self_token_score": 0.2533,
+          "bos_anchor_score": 0.2822,
+          "long_range_score": 0.139
+        },
+        {
+          "layer": 4,
+          "head": 4,
+          "entropy": 0.3438,
+          "prev_token_score": 0.675,
+          "self_token_score": 0.2857,
+          "bos_anchor_score": 0.0649,
+          "long_range_score": 0.046
+        },
+        {
+          "layer": 4,
+          "head": 5,
+          "entropy": 0.1908,
+          "prev_token_score": 0.066,
+          "self_token_score": 0.1074,
+          "bos_anchor_score": 0.8921,
+          "long_range_score": 0.0484
+        },
+        {
+          "layer": 5,
+          "head": 0,
+          "entropy": 0.5939,
+          "prev_token_score": 0.1558,
+          "self_token_score": 0.1579,
+          "bos_anchor_score": 0.4673,
+          "long_range_score": 0.2932
+        },
+        {
+          "layer": 5,
+          "head": 1,
+          "entropy": 0.4591,
+          "prev_token_score": 0.2151,
+          "self_token_score": 0.2234,
+          "bos_anchor_score": 0.3039,
+          "long_range_score": 0.2823
+        },
+        {
+          "layer": 5,
+          "head": 2,
+          "entropy": 0.8346,
+          "prev_token_score": 0.1582,
+          "self_token_score": 0.1524,
+          "bos_anchor_score": 0.3304,
+          "long_range_score": 0.4467
+        },
+        {
+          "layer": 5,
+          "head": 3,
+          "entropy": 0.5267,
+          "prev_token_score": 0.6345,
+          "self_token_score": 0.1044,
+          "bos_anchor_score": 0.1308,
+          "long_range_score": 0.1958
+        },
+        {
+          "layer": 5,
+          "head": 4,
+          "entropy": 0.6915,
+          "prev_token_score": 0.1784,
+          "self_token_score": 0.1592,
+          "bos_anchor_score": 0.4283,
+          "long_range_score": 0.3024
+        },
+        {
+          "layer": 5,
+          "head": 5,
+          "entropy": 0.7949,
+          "prev_token_score": 0.1664,
+          "self_token_score": 0.1951,
+          "bos_anchor_score": 0.1804,
+          "long_range_score": 0.5323
+        },
+        {
+          "layer": 6,
+          "head": 0,
+          "entropy": 0.7864,
+          "prev_token_score": 0.129,
+          "self_token_score": 0.1687,
+          "bos_anchor_score": 0.3704,
+          "long_range_score": 0.3983
+        },
+        {
+          "layer": 6,
+          "head": 1,
+          "entropy": 0.3207,
+          "prev_token_score": 0.0836,
+          "self_token_score": 0.1024,
+          "bos_anchor_score": 0.804,
+          "long_range_score": 0.1244
+        },
+        {
+          "layer": 6,
+          "head": 2,
+          "entropy": 0.8032,
+          "prev_token_score": 0.1518,
+          "self_token_score": 0.171,
+          "bos_anchor_score": 0.3745,
+          "long_range_score": 0.3738
+        },
+        {
+          "layer": 6,
+          "head": 3,
+          "entropy": 0.7505,
+          "prev_token_score": 0.2167,
+          "self_token_score": 0.191,
+          "bos_anchor_score": 0.2628,
+          "long_range_score": 0.3392
+        },
+        {
+          "layer": 6,
+          "head": 4,
+          "entropy": 0.8809,
+          "prev_token_score": 0.1324,
+          "self_token_score": 0.2146,
+          "bos_anchor_score": 0.2076,
+          "long_range_score": 0.4927
+        },
+        {
+          "layer": 6,
+          "head": 5,
+          "entropy": 0.2323,
+          "prev_token_score": 0.0694,
+          "self_token_score": 0.1051,
+          "bos_anchor_score": 0.8699,
+          "long_range_score": 0.073
+        },
+        {
+          "layer": 7,
+          "head": 0,
+          "entropy": 0.5884,
+          "prev_token_score": 0.1017,
+          "self_token_score": 0.151,
+          "bos_anchor_score": 0.6092,
+          "long_range_score": 0.2429
+        },
+        {
+          "layer": 7,
+          "head": 1,
+          "entropy": 0.7561,
+          "prev_token_score": 0.1546,
+          "self_token_score": 0.1731,
+          "bos_anchor_score": 0.3135,
+          "long_range_score": 0.4413
+        },
+        {
+          "layer": 7,
+          "head": 2,
+          "entropy": 0.7965,
+          "prev_token_score": 0.1229,
+          "self_token_score": 0.1606,
+          "bos_anchor_score": 0.3533,
+          "long_range_score": 0.4378
+        },
+        {
+          "layer": 7,
+          "head": 3,
+          "entropy": 0.8096,
+          "prev_token_score": 0.1469,
+          "self_token_score": 0.1635,
+          "bos_anchor_score": 0.2897,
+          "long_range_score": 0.4907
+        },
+        {
+          "layer": 7,
+          "head": 4,
+          "entropy": 0.7459,
+          "prev_token_score": 0.1401,
+          "self_token_score": 0.1329,
+          "bos_anchor_score": 0.4806,
+          "long_range_score": 0.3359
+        },
+        {
+          "layer": 7,
+          "head": 5,
+          "entropy": 0.6913,
+          "prev_token_score": 0.1276,
+          "self_token_score": 0.152,
+          "bos_anchor_score": 0.5291,
+          "long_range_score": 0.282
+        }
+      ]
+    }
+  ],
+  "saved_figures": [
+    "report\\figures\\attention_maps.pdf",
+    "report\\figures\\attention_maps.png",
+    "report\\figures\\attention_head_summary.pdf",
+    "report\\figures\\attention_head_summary.png"
+  ]
+}
