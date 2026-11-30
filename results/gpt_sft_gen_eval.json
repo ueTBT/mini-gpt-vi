@@ -1,0 +1,321 @@
+{
+  "cau_hinh": {
+    "model_type": "gpt",
+    "checkpoint": "data\\checkpoint\\gpt_20M_checkpoint\\ckpt_sft_best.pt",
+    "tokenizer_path": "data\\processed\\bin_16k\\tokenizer.json",
+    "prompts_path": "src\\eval\\eval_prompts.json",
+    "max_new_tokens": 80,
+    "temperature": 0.8,
+    "top_k": 40,
+    "top_p": 0.9,
+    "seed": 42,
+    "dry_run": false
+  },
+  "text_metrics": {
+    "distinct_1": 0.362,
+    "distinct_2": 0.535,
+    "rep_4": 0.3304
+  },
+  "samples": [
+    {
+      "id": 1,
+      "category": "continuation",
+      "prompt": "Ngày xửa ngày xưa, ở một ngôi làng nhỏ ven sông có",
+      "generated_text": " tên là \"Mona Lisa\"."
+    },
+    {
+      "id": 2,
+      "category": "continuation",
+      "prompt": "Sáng hôm nay trời Hà Nội se lạnh, từng cơn gió mùa thu",
+      "generated_text": " và gió mùa thu. Những tiếng gió mùa thu có thể xuất hiện từ các nguồn thông tin điện tử và điện tử. Sự biến đổi và sự biến đổi khí hậu của Hà Nội se lạnh, như một sự biến đổi đáng kể trong môi trường. Những tiếng gió mùa thu thu, mang lại những âm thanh vui tươi và sự sống động. Tuy nhiên, các nguồn thông tin điện tử và"
+    },
+    {
+      "id": 3,
+      "category": "continuation",
+      "prompt": "Trí tuệ nhân tạo đang thay đổi cách con người làm việc bằng cách",
+      "generated_text": " sử dụng các phương pháp cơ bản để làm việc bằng cách sử dụng phương pháp cơ bản."
+    },
+    {
+      "id": 4,
+      "category": "continuation",
+      "prompt": "Trong lịch sử dựng nước và giữ nước của dân tộc Việt Nam,",
+      "generated_text": " phát triển nền văn minh Việt Nam.\n\n- Thành phố Hồ Chí Minh\n- Thành phố Hồ Chí Minh\n- Thành phố Hồ Chí Minh"
+    },
+    {
+      "id": 5,
+      "category": "continuation",
+      "prompt": "Khi bước vào phòng thi, Nam hít một hơi thật sâu và",
+      "generated_text": " khỏe mạnh."
+    },
+    {
+      "id": 6,
+      "category": "continuation",
+      "prompt": "Bóng đá là môn thể thao vua bởi vì nó mang lại",
+      "generated_text": " những cơ hội mới và thành công."
+    },
+    {
+      "id": 7,
+      "category": "continuation",
+      "prompt": "Sau nhiều giờ đi bộ trong rừng sâu, nhóm thám hiểm bất ngờ phát hiện",
+      "generated_text": " ra rằng nhóm thám hiểm không thể tách biệt khỏi nhóm thám hiểm. Họ đã có mặt trong rừng sâu, nhóm thám hiểm và nhóm thám hiểm. Họ đã có mặt trong rừng sâu, nhóm thám hiểm và nhóm thám hiểm. nhóm thám hiểm của nhóm thám hiểm là người sáng lập ra nhóm thám hiểm, đã tiến hành từ nhóm thám hiểm này đến nhóm thám hiểm. nhóm thám hiểm này đã"
+    },
+    {
+      "id": 8,
+      "category": "continuation",
+      "prompt": "Mỗi dịp Tết đến xuân về, gia đình tôi lại quây quần bên nhau để",
+      "generated_text": " kỷ niệm ngày sinh của chúng ta."
+    },
+    {
+      "id": 9,
+      "category": "continuation",
+      "prompt": "Việc đọc sách mỗi ngày giúp mở rộng kiến thức và",
+      "generated_text": " nâng cao kiến thức và nâng cao kiến thức và nâng cao kiến thức."
+    },
+    {
+      "id": 10,
+      "category": "continuation",
+      "prompt": "Chiếc tàu hỏa từ từ rời sân ga, để lại phía sau",
+      "generated_text": " và đặt phía sau.\n\nĐể lại phía trước, bạn có thể thực hiện các bước sau:\n1. Gập mục tiêu của chiến dịch.\n2. Gập mục tiêu của chiến dịch.\n3. Gập mục tiêu của chiến dịch.\n4. Gập mục tiêu của chiến dịch.\n5. Gập mục tiêu của chiến dịch.\n6. G"
+    },
+    {
+      "id": 11,
+      "category": "qa",
+      "prompt": "Thủ đô của Việt Nam là thành phố nào?",
+      "generated_text": ""
+    },
+    {
+      "id": 12,
+      "category": "qa",
+      "prompt": "Một năm có bao nhiêu tháng và bao nhiêu ngày?",
+      "generated_text": ""
+    },
+    {
+      "id": 13,
+      "category": "qa",
+      "prompt": "Vì sao bầu trời ban ngày thường có màu xanh lam?",
+      "generated_text": ""
+    },
+    {
+      "id": 14,
+      "category": "qa",
+      "prompt": "Nước sôi ở nhiệt độ bao nhiêu độ C trong điều kiện bình thường?",
+      "generated_text": ""
+    },
+    {
+      "id": 15,
+      "category": "qa",
+      "prompt": "Kể tên ba món ăn truyền thống nổi tiếng của Việt Nam.",
+      "generated_text": ""
+    },
+    {
+      "id": 16,
+      "category": "qa",
+      "prompt": "Hệ Mặt Trời có bao nhiêu hành tinh? Kể tên ba hành tinh gần Mặt Trời nhất.",
+      "generated_text": " Đây là một hành tinh lớn nhất được phát hiện bởi dự án Mặt Trời."
+    },
+    {
+      "id": 17,
+      "category": "qa",
+      "prompt": "Làm thế nào để giữ gìn sức khỏe tốt mỗi ngày?",
+      "generated_text": ""
+    },
+    {
+      "id": 18,
+      "category": "qa",
+      "prompt": "Sông nào dài nhất ở Việt Nam?",
+      "generated_text": ""
+    },
+    {
+      "id": 19,
+      "category": "qa",
+      "prompt": "Mùa đông ở miền Bắc Việt Nam thường có đặc điểm thời tiết gì?",
+      "generated_text": ""
+    },
+    {
+      "id": 20,
+      "category": "qa",
+      "prompt": "Cây xanh có vai trò gì đối với môi trường sống của con người?",
+      "generated_text": ""
+    },
+    {
+      "id": 21,
+      "category": "explanation",
+      "prompt": "Giải thích ngắn gọn khái niệm học máy (Machine Learning) là gì.",
+      "generated_text": "\n\nMachine Learning được sử dụng rộng rãi trong lĩnh vực y tế và y tế. Nó được sử dụng trong lĩnh vực y tế và y tế. Nó cung cấp một sự kết hợp giữa sự tương tác giữa sự tương tác giữa sự tương tác giữa sự tương tác giữa sự tương tác giữa sự tương tác giữa sự tương tác giữa sự tương tác giữa sự tương tác giữa sự"
+    },
+    {
+      "id": 22,
+      "category": "explanation",
+      "prompt": "Hiệu ứng nhà kính là gì và nó gây ra hậu quả gì?",
+      "generated_text": ""
+    },
+    {
+      "id": 23,
+      "category": "explanation",
+      "prompt": "Giải thích sự khác nhau giữa phần cứng và phần mềm máy tính.",
+      "generated_text": ""
+    },
+    {
+      "id": 24,
+      "category": "explanation",
+      "prompt": "Tại sao chúng ta cần phải ngủ đủ giấc mỗi đêm?",
+      "generated_text": ""
+    },
+    {
+      "id": 25,
+      "category": "explanation",
+      "prompt": "Lạm phát trong kinh tế có nghĩa là gì?",
+      "generated_text": ""
+    },
+    {
+      "id": 26,
+      "category": "explanation",
+      "prompt": "Giải thích ngắn gọn quá trình quang hợp ở thực vật.",
+      "generated_text": " Khi nhiệt độ cao, ánh sáng mặt trời chiếu xuống từ trên cao để tạo ra ánh sáng mặt trời mới.\n\nĐể tạo ra ánh sáng mặt trời mới, bạn có thể sử dụng công cụ quang hợp như kính thiên văn hoặc kính thiên văn. Sử dụng công cụ này để làm sáng mặt trời. Khi nhiệt độ cao, ánh sáng mặt trời chiếu xuống từ trên cao để tạo ra"
+    },
+    {
+      "id": 27,
+      "category": "explanation",
+      "prompt": "Internet hoạt động như thế nào một cách đơn giản nhất?",
+      "generated_text": ""
+    },
+    {
+      "id": 28,
+      "category": "explanation",
+      "prompt": "Tại sao cần phải phân loại rác thải sinh hoạt?",
+      "generated_text": ""
+    },
+    {
+      "id": 29,
+      "category": "explanation",
+      "prompt": "Thuật toán trong lập trình là gì? Cho một ví dụ đơn giản.",
+      "generated_text": "\n\nMột ví dụ đơn giản là nếu một ví dụ đơn giản, một ví dụ đơn giản là một ví dụ đơn giản. Ví dụ, nếu một ví dụ đơn giản, một ví dụ đơn giản là một ví dụ đơn giản, một ví dụ đơn giản là một ví dụ đơn giản. Ví dụ, một ví dụ đơn giản, một ví dụ đơn giản là một ví dụ đơn"
+    },
+    {
+      "id": 30,
+      "category": "explanation",
+      "prompt": "Giải thích ý nghĩa của câu tục ngữ: Có công mài sắt, có ngày nên kim.",
+      "generated_text": ""
+    },
+    {
+      "id": 31,
+      "category": "writing",
+      "prompt": "Viết một đoạn văn ngắn (3-4 câu) giới thiệu về quê hương của bạn.",
+      "generated_text": ""
+    },
+    {
+      "id": 32,
+      "category": "writing",
+      "prompt": "Viết một email ngắn xin phép giảng viên nghỉ học một buổi vì lý do sức khỏe.",
+      "generated_text": ""
+    },
+    {
+      "id": 33,
+      "category": "writing",
+      "prompt": "Viết một lời chúc mừng sinh nhật ngắn gọn và ý nghĩa gửi bạn thân.",
+      "generated_text": ""
+    },
+    {
+      "id": 34,
+      "category": "writing",
+      "prompt": "Viết một đoạn văn ngắn mô tả một ngày cuối tuần lý tưởng.",
+      "generated_text": ""
+    },
+    {
+      "id": 35,
+      "category": "writing",
+      "prompt": "Viết 3 lời khuyên giúp sinh viên quản lý thời gian hiệu quả hơn.",
+      "generated_text": ""
+    },
+    {
+      "id": 36,
+      "category": "writing",
+      "prompt": "Viết một đoạn quảng cáo ngắn giới thiệu một quán cà phê yên tĩnh.",
+      "generated_text": ""
+    },
+    {
+      "id": 37,
+      "category": "writing",
+      "prompt": "Viết một tin nhắn ngắn rủ bạn cùng nhóm họp trực tuyến vào tối nay.",
+      "generated_text": ""
+    },
+    {
+      "id": 38,
+      "category": "writing",
+      "prompt": "Viết một đoạn văn ngắn nói về lợi ích của việc tập thể dục buổi sáng.",
+      "generated_text": ""
+    },
+    {
+      "id": 39,
+      "category": "writing",
+      "prompt": "Viết một lời cảm ơn ngắn gửi tới người đã giúp đỡ bạn trong công việc.",
+      "generated_text": ""
+    },
+    {
+      "id": 40,
+      "category": "writing",
+      "prompt": "Viết 3 gạch đầu dòng tóm tắt những việc cần chuẩn bị trước khi đi du lịch.",
+      "generated_text": "\n\nĐể đi du lịch, bạn có thể thực hiện các bước sau:\n1. Đặt mục tiêu cụ thể về những hoạt động quan trọng.\n2. Đặt mục tiêu cụ thể về các hoạt động quan trọng.\n3. Đặt mục tiêu cụ thể về các hoạt động quan trọng.\n4. Kiểm tra xem mục tiêu cụ thể về những hoạt động quan trọng"
+    },
+    {
+      "id": 41,
+      "category": "summarization_reasoning",
+      "prompt": "Tóm tắt câu sau thành một ý chính: Mặc dù trời mưa rất to và đường ngập nặng, các bạn sinh viên tình nguyện vẫn có mặt từ sớm để hỗ trợ thí sinh dự thi.",
+      "generated_text": ""
+    },
+    {
+      "id": 42,
+      "category": "summarization_reasoning",
+      "prompt": "Viết lại câu sau cho lịch sự hơn: Gửi tài liệu cho tôi ngay lập tức.",
+      "generated_text": ""
+    },
+    {
+      "id": 43,
+      "category": "summarization_reasoning",
+      "prompt": "Nếu hôm nay là thứ Tư thì ngày kia là thứ mấy?",
+      "generated_text": ""
+    },
+    {
+      "id": 44,
+      "category": "summarization_reasoning",
+      "prompt": "Lan có 5 quả táo, Lan cho Minh 2 quả và mua thêm 3 quả nữa. Hỏi Lan có tất cả bao nhiêu quả táo?",
+      "generated_text": ""
+    },
+    {
+      "id": 45,
+      "category": "summarization_reasoning",
+      "prompt": "Tìm từ trái nghĩa với các từ sau: nhanh nhẹn, rộng lớn, chăm chỉ.",
+      "generated_text": ""
+    },
+    {
+      "id": 46,
+      "category": "summarization_reasoning",
+      "prompt": "Sắp xếp các bước sau theo thứ tự hợp lý để pha trà: rót nước sôi, tráng ấm, cho trà vào ấm, thưởng thức.",
+      "generated_text": "\n\nBước 1: Chuẩn bị các loại trà, trà, trà, trà, trà, trà, trà, trà, trà, trà.\nBước 1: Chuẩn bị các loại trà, trà, trà, trà, trà, trà.\nBước 2: Đặt trà vào ấm, thưởng thức trà, trà và thưởng thức trà.\nBước 4: Đặt trà vào ấm, thưởng"
+    },
+    {
+      "id": 47,
+      "category": "summarization_reasoning",
+      "prompt": "Phân loại các con vật sau thành hai nhóm (động vật có vú và chim): chó, đại bàng, mèo, chim sẻ.",
+      "generated_text": ""
+    },
+    {
+      "id": 48,
+      "category": "summarization_reasoning",
+      "prompt": "Cho câu: Hôm nay tôi đi học rất muộn vì xe bị hỏng. Nguyên nhân khiến tôi đi học muộn là gì?",
+      "generated_text": ""
+    },
+    {
+      "id": 49,
+      "category": "summarization_reasoning",
+      "prompt": "Dịch câu tiếng Anh đơn giản sau sang tiếng Việt: Learning a new language takes time and practice.",
+      "generated_text": ""
+    },
+    {
+      "id": 50,
+      "category": "summarization_reasoning",
+      "prompt": "Đặt một câu tiếng Việt có chứa từ 'kiên trì'.",
+      "generated_text": ""
+    }
+  ]
+}
