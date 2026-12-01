@@ -15,11 +15,13 @@ try:
     from src.eval.metrics import evaluate_generated_texts
     from src.models.gpt import load_gpt_from_checkpoint
     from src.models.lstm_lm import LSTMLM
+    from src.train.sft_data import format_sft_prompt
 except ModuleNotFoundError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from src.eval.metrics import evaluate_generated_texts
     from src.models.gpt import load_gpt_from_checkpoint
     from src.models.lstm_lm import LSTMLM
+    from src.train.sft_data import format_sft_prompt
 
 
 DEFAULT_TOKENIZER_PATH = "/kaggle/input/mini-gpt-vi-data/tokenizer.json"
@@ -37,7 +39,7 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         default="lstm",
         help="Loại mô hình sinh văn bản.",
     )
-    parser.add_argument("--checkpoint", type=Path, default=None, help="Đường dẫn checkpoint mô hình LSTM.")
+    parser.add_argument("--checkpoint", type=Path, default=None, help="Đường dẫn checkpoint mô hình.")
     parser.add_argument(
         "--tokenizer_path",
         type=Path,
@@ -67,6 +69,11 @@ def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser.add_argument("--top_k", type=int, default=40, help="Số token tối đa trong top-k.")
     parser.add_argument("--top_p", type=float, default=0.9, help="Ngưỡng xác suất tích lũy top-p.")
     parser.add_argument("--seed", type=int, default=42, help="Hạt giống ngẫu nhiên.")
+    parser.add_argument(
+        "--sft_format",
+        action="store_true",
+        help="Bọc prompt theo đúng định dạng SFT (<|user|>\\n...\\n<|assistant|>\\n).",
+    )
     parser.add_argument(
         "--dry_run",
         action="store_true",
@@ -150,10 +157,10 @@ def load_gpt(checkpoint_path: Path, device: torch.device) -> Any:
     return model
 
 
-def cut_at_end_token(token_ids: List[int]) -> List[int]:
-    ##Cắt phần sinh tại token kết thúc văn bản có ID bằng 1.
+def cut_at_end_token(token_ids: List[int], eos_token_id: int = END_OF_TEXT_ID) -> List[int]:
+    ##Cắt phần sinh tại token kết thúc văn bản.
     try:
-        end_position = token_ids.index(END_OF_TEXT_ID)
+        end_position = token_ids.index(eos_token_id)
     except ValueError:
         return token_ids
     return token_ids[:end_position]
@@ -167,7 +174,8 @@ def generate_with_model(
     device: torch.device,
 ) -> str:
     ##Mã hóa prompt, sinh token mới và giải mã riêng phần token mới.
-    encoded = tokenizer.encode(prompt)
+    model_prompt = format_sft_prompt(prompt) if args.sft_format else prompt
+    encoded = tokenizer.encode(model_prompt)
     prompt_ids = list(encoded.ids)
     if not prompt_ids:
         raise ValueError("Tokenizer không tạo được token cho prompt.")
@@ -195,8 +203,9 @@ def generate_with_model(
                 top_p=args.top_p,
             )
     generated_ids = output_ids[0, len(prompt_ids) :].tolist()
-    generated_ids = cut_at_end_token([int(token_id) for token_id in generated_ids])
-    return tokenizer.decode(generated_ids, skip_special_tokens=True)
+    generated_ids = cut_at_end_token([int(token_id) for token_id in generated_ids], eos_token_id=eos_token_id)
+    text = tokenizer.decode(generated_ids, skip_special_tokens=True)
+    return text.strip() if args.sft_format else text
 
 
 def generate_dry_text(prompt: str, index: int) -> str:
@@ -225,7 +234,7 @@ def generate_samples(args: argparse.Namespace, prompts: List[Dict[str, Any]]) ->
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         tokenizer = load_tokenizer(args.tokenizer_path)
         model = load_gpt(args.checkpoint, device)
-        print(f"Đã nạp mô hình GPT trên thiết bị: {device}.")
+        print(f"Đã nạp mô hình GPT trên thiết bị: {device} (sft_format={args.sft_format}).")
     else:
         raise ValueError(f"Loại mô hình chưa được hỗ trợ: {args.model_type}")
 
@@ -265,6 +274,7 @@ def write_outputs(
             "top_k": args.top_k,
             "top_p": args.top_p,
             "seed": args.seed,
+            "sft_format": args.sft_format,
             "dry_run": args.dry_run,
         },
         "text_metrics": metrics,
