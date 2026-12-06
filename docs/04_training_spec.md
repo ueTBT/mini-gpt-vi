@@ -448,4 +448,20 @@ Sử dụng `GPT.forward(..., return_attn_weights=True)` trên 3 câu tiếng Vi
 
 Biểu đồ chi tiết được lưu ở định dạng vector `.pdf` và ảnh `.png` 300 DPI tại [`report/figures/attention_maps.png`](../report/figures/attention_maps.png) và [`report/figures/attention_head_summary.png`](../report/figures/attention_head_summary.png).
 
+---
+
+## 6. Ứng dụng Demo Gradio 3 Tab (`app.py`, Tuần 6)
+
+Ứng dụng [`app.py`](../app.py) (`DemoEngine`, `build_demo`) cung cấp giao diện trực quan hóa tương tác đầy đủ cho phần thuyết trình và kiểm thử trên `gradio>=4.0.0` (đã xác minh chạy trên `gradio 6.33.0`):
+
+1. **Tab 1 — Sinh văn bản & So sánh Trước / Sau SFT:** Cho phép chọn nhanh từ 50 prompt chuẩn trong [`src/eval/eval_prompts.json`](../src/eval/eval_prompts.json), chạy riêng lẻ hoặc so sánh song song *Trước SFT (Pre-train 20M)* và *Sau SFT (Instruction-tuned)* theo cùng `seed`, tùy chỉnh `Temperature`, `Top-k`, `Top-p`, `Max New Tokens` (kèm 3 preset từ lưới Sampling Tuần 5), tự động bọc template `<|user|>...<|assistant|>` (`format_sft_prompt` từ `src/train/sft_data.py`) cho mô hình Sau SFT và báo ngay tốc độ (`tok/s`), `Distinct-1`, `Distinct-2`, `Rep-4` qua [`src/eval/metrics.py`](../src/eval/metrics.py).
+2. **Tab 2 — Xác suất Token Tiếp theo (Top-N):** Gọi `GPT.predict_next_token_probs()` vẽ biểu đồ cột ngang Top-N token ứng viên sau lọc Temperature/Top-$k$/Top-$p$, hiển thị bảng tích lũy xác suất và hỗ trợ nút *"Nối token Top-1 và phân tích tiếp"* minh họa giải mã tự hồi quy từng bước.
+3. **Tab 3 — Bản đồ Attention Tiếng Việt:** Trích xuất `GPT(..., return_attn_weights=True)` qua `extract_attention_maps()` để vẽ ma trận Causal Attention tam giác dưới theo từng cặp `(Layer, Head)` kèm bản đồ chuyên môn hóa 48 Head (`8 × 6`) và 3 nút nhảy nhanh (`L3·H1` từ ghép $t-1$, `L5·H5` ngữ cảnh xa, `L4·H5` neo BOS).
+4. **Cổng dữ liệu Zero-Fabrication & Nạp trọng số SFT thật:**
+   - Bắt buộc tìm thấy `tokenizer.json` thật và checkpoint Pre-train thật qua CLI (`--pretrain-ckpt`, `--tokenizer`), biến môi trường (`MINIGPT_PRETRAIN_CKPT`, `MINIGPT_TOKENIZER_PATH`), đường dẫn chuẩn trên máy/Kaggle hoặc Hugging Face Hub (`--hf-repo`); ném `FileNotFoundError` nếu thiếu.
+   - Nếu chưa có `ckpt_sft_best.pt` thật từ Thành viên A, `sft_model` giữ giá trị `None` và hiển thị thông báo trạng thái chờ (tuyệt đối không giả mạo); khi nhận tệp thật từ A, có thể truyền qua `--sft-ckpt`, `MINIGPT_SFT_CKPT`, `--hf-sft-file`, hoặc nạp trực tiếp ngay trên Accordion cuối trang mà không cần khởi động lại ứng dụng.
+
+```bash
+C:\Users\Admin\miniconda3\python.exe -u d:\MINI_GPT\mini-gpt-vi\app.py --pretrain-ckpt d:\MINI_GPT\gpt_20m_ckpt_best.pt --tokenizer d:\MINI_GPT\tokenizer.json --host 127.0.0.1 --port 7860
+```
 
