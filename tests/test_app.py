@@ -439,3 +439,65 @@ def test_demo_enhancements_rep_penalty_inspector_and_zero_tail_note(
         plt.close(step_sft.figure)
 
 
+def test_hf_repo_auto_resolves_all_three_default_filenames(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Kiểm chứng --hf-repo tự mặc định đủ tokenizer.json, gpt_20m_ckpt_best.pt và ckpt_sft_best.pt."""
+    fixture_dir = tmp_path / "hf_fixtures"
+    fixture_dir.mkdir(parents=True, exist_ok=True)
+    pre_ckpt, tok_path, sft_ckpt = _build_tiny_engine_fixtures(fixture_dir, with_sft=True)
+    assert sft_ckpt is not None
+
+    for env_key in (
+        "MINIGPT_TOKENIZER_PATH",
+        "MINIGPT_PRETRAIN_CKPT",
+        "MINIGPT_SFT_CKPT",
+        "MINIGPT_HF_REPO",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
+
+    monkeypatch.setattr(
+        demo_app,
+        "_candidate_tokenizer_paths",
+        lambda _explicit=None: [tmp_path / "absent_tokenizer.json"],
+    )
+    monkeypatch.setattr(
+        demo_app,
+        "_candidate_pretrain_paths",
+        lambda _explicit=None: [tmp_path / "absent_pretrain.pt"],
+    )
+    monkeypatch.setattr(
+        demo_app,
+        "_candidate_sft_paths",
+        lambda _explicit=None: (False, [tmp_path / "absent_sft.pt"]),
+    )
+
+    recorded_calls: list[tuple[str | None, str | None]] = []
+    mapping: dict[str, Path] = {
+        demo_app.DEFAULT_HF_TOKENIZER_FILE: tok_path,
+        demo_app.DEFAULT_HF_PRETRAIN_FILE: pre_ckpt,
+        demo_app.DEFAULT_HF_SFT_FILE: sft_ckpt,
+    }
+
+    def _fake_hf_download(repo_id: str | None, filename: str | None) -> Path | None:
+        recorded_calls.append((repo_id, filename))
+        if filename is not None and filename in mapping:
+            return mapping[filename]
+        return None
+
+    monkeypatch.setattr(demo_app, "maybe_download_from_hf", _fake_hf_download)
+
+    engine = demo_app.DemoEngine.from_paths(
+        hf_repo=demo_app.DEFAULT_HF_REPO,
+        device_arg="cpu",
+    )
+    assert recorded_calls == [
+        (demo_app.DEFAULT_HF_REPO, demo_app.DEFAULT_HF_TOKENIZER_FILE),
+        (demo_app.DEFAULT_HF_REPO, demo_app.DEFAULT_HF_PRETRAIN_FILE),
+        (demo_app.DEFAULT_HF_REPO, demo_app.DEFAULT_HF_SFT_FILE),
+    ]
+    assert engine.pretrain_model is not None
+    assert engine.sft_model is not None
+    assert "Sau SFT:** Sẵn sàng" in engine.status_markdown()
+

@@ -45,6 +45,7 @@ def _find_bash() -> Path | None:
         try:
             probe = subprocess.run(
                 [str(cand), "-c", "echo ok"],
+                check=False,
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -85,6 +86,7 @@ def test_reproduce_script_bash_cli_and_data_gate(tmp_path: Path) -> None:
 
     syntax = subprocess.run(
         [str(bash_exe), "-n", str(SCRIPT_PATH)],
+        check=False,
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -95,6 +97,7 @@ def test_reproduce_script_bash_cli_and_data_gate(tmp_path: Path) -> None:
 
     help_res = subprocess.run(
         [str(bash_exe), str(SCRIPT_PATH), "--help"],
+        check=False,
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -102,8 +105,31 @@ def test_reproduce_script_bash_cli_and_data_gate(tmp_path: Path) -> None:
         errors="replace",
     )
     assert help_res.returncode == 0
-    for expected_mode in ("verify", "data", "baselines", "pretrain", "scaling", "ablation", "sft", "eval", "figures", "full", "demo"):
+    for expected_mode in ("verify", "data", "baselines", "pretrain", "scaling", "ablation", "sft", "eval", "figures", "full", "demo", "--hf-repo"):
         assert expected_mode in help_res.stdout
+
+    dry_demo_hf = subprocess.run(
+        [
+            str(bash_exe),
+            str(SCRIPT_PATH),
+            "--mode",
+            "demo",
+            "--hf-repo",
+            "bach11/mini-gpt-vi",
+            "--print-only",
+            "--python",
+            sys.executable,
+        ],
+        check=False,
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert dry_demo_hf.returncode == 0, dry_demo_hf.stderr
+    assert "--hf-repo bach11/mini-gpt-vi" in dry_demo_hf.stdout
+    assert "app.py" in dry_demo_hf.stdout
 
     dry_full = subprocess.run(
         [
@@ -118,6 +144,7 @@ def test_reproduce_script_bash_cli_and_data_gate(tmp_path: Path) -> None:
             "--work-dir",
             tmp_path.as_posix(),
         ],
+        check=False,
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -151,6 +178,7 @@ def test_reproduce_script_bash_cli_and_data_gate(tmp_path: Path) -> None:
             "--python",
             sys.executable,
         ],
+        check=False,
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,

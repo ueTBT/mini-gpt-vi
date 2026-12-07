@@ -458,10 +458,14 @@ Biểu đồ chi tiết được lưu ở định dạng vector `.pdf` và ảnh
 2. **Tab 2 — Xác suất Token Tiếp theo (Top-N):** Hỗ trợ Dropdown 50 prompt chuẩn và **BPE Token Inspector**, gọi `GPT.predict_next_token_probs()` (mặc định `Top-p = 1.0` hiển thị trọn vẹn Softmax gốc, kèm 3 nút preset *Softmax gốc (T=0.8, p=1.0)*, *Lọc Nucleus (T=0.8, p=0.9)*, *Greedy (T=0.0)* và thanh `Repetition Penalty`) để vẽ biểu đồ cột ngang Top-N ứng viên, hiển thị bảng tích lũy kèm dòng *Giải thích* tự động khi lọc cắt đuôi về `0.00%`, và nút *"Nối token Top-1 và phân tích tiếp"* bảo toàn thẻ `<|user|>/<|assistant|>` ở chế độ Sau SFT để minh họa giải mã tự hồi quy từng bước.
 3. **Tab 3 — Bản đồ Attention Tiếng Việt:** Trích xuất `GPT(..., return_attn_weights=True)` qua `extract_attention_maps()` để vẽ ma trận Causal Attention tam giác dưới theo từng cặp `(Layer, Head)` kèm bản đồ chuyên môn hóa 48 Head (`8 × 6`) và 3 nút nhảy nhanh (`L3·H1` từ ghép $t-1$, `L5·H5` ngữ cảnh xa, `L4·H5` neo BOS).
 4. **Cổng dữ liệu Zero-Fabrication & Nạp trọng số SFT thật:**
-   - Bắt buộc tìm thấy `tokenizer.json` thật và checkpoint Pre-train thật qua CLI (`--pretrain-ckpt`, `--tokenizer`), biến môi trường (`MINIGPT_PRETRAIN_CKPT`, `MINIGPT_TOKENIZER_PATH`), đường dẫn chuẩn trên máy/Kaggle hoặc Hugging Face Hub (`--hf-repo`); ném `FileNotFoundError` nếu thiếu.
-   - Nếu chưa có `ckpt_sft_best.pt` thật từ Thành viên A, `sft_model` giữ giá trị `None` và hiển thị thông báo trạng thái chờ (tuyệt đối không giả mạo); khi nhận tệp thật từ A, có thể truyền qua `--sft-ckpt`, `MINIGPT_SFT_CKPT`, `--hf-sft-file`, hoặc nạp trực tiếp ngay trên Accordion cuối trang mà không cần khởi động lại ứng dụng.
+   - Bắt buộc tìm thấy `tokenizer.json` thật và checkpoint Pre-train thật qua CLI (`--pretrain-ckpt`, `--tokenizer`), biến môi trường (`MINIGPT_PRETRAIN_CKPT`, `MINIGPT_TOKENIZER_PATH`, `MINIGPT_HF_REPO`), đường dẫn chuẩn trên máy/Kaggle hoặc kho công khai Hugging Face Hub [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi) (`--hf-repo bach11/mini-gpt-vi` tự mặc định tải `gpt_20m_ckpt_best.pt`, `ckpt_sft_best.pt`, `tokenizer.json`); ném `FileNotFoundError` nếu thiếu.
+   - Nếu chưa có `ckpt_sft_best.pt` thật từ Thành viên A (khi chạy thuần cục bộ không bật `--hf-repo`), `sft_model` giữ giá trị `None` và hiển thị thông báo trạng thái chờ (tuyệt đối không giả mạo); khi nhận tệp thật từ A hoặc dùng kho [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi), có thể truyền qua `--sft-ckpt`, `MINIGPT_SFT_CKPT`, `--hf-repo bach11/mini-gpt-vi`, hoặc nạp trực tiếp ngay trên Accordion cuối trang mà không cần khởi động lại ứng dụng.
 
 ```bash
-C:\Users\Admin\miniconda3\python.exe -u d:\MINI_GPT\mini-gpt-vi\app.py --pretrain-ckpt d:\MINI_GPT\gpt_20m_ckpt_best.pt --tokenizer d:\MINI_GPT\tokenizer.json --host 127.0.0.1 --port 7860
+# Chạy trực tiếp bằng kho Hugging Face Hub công khai (tự tải cả Pre-train, SFT & Tokenizer):
+C:\Users\Admin\miniconda3\python.exe -u d:\MINI_GPT\mini-gpt-vi\app.py --hf-repo bach11/mini-gpt-vi --host 127.0.0.1 --port 7860
+
+# Hoặc chạy với tệp đã có sẵn trên máy:
+C:\Users\Admin\miniconda3\python.exe -u d:\MINI_GPT\mini-gpt-vi\app.py --pretrain-ckpt d:\MINI_GPT\gpt_20m_ckpt_best.pt --sft-ckpt d:\MINI_GPT\ckpt_sft_best.pt --tokenizer d:\MINI_GPT\tokenizer.json --host 127.0.0.1 --port 7860
 ```
 

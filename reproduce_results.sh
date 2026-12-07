@@ -24,6 +24,7 @@ PRETRAIN_CKPT="${PRETRAIN_CKPT:-}"
 SFT_CKPT="${SFT_CKPT:-}"
 LSTM_CKPT="${LSTM_CKPT:-}"
 TOKENIZER_PATH="${TOKENIZER_PATH:-}"
+HF_REPO="${HF_REPO:-}"
 CKPT_DIR="${CKPT_DIR:-${REPO_ROOT}/checkpoints}"
 LOG_DIR="${LOG_DIR:-${REPO_ROOT}/outputs/logs}"
 RAW_DIR="${RAW_DIR:-${REPO_ROOT}/data/raw}"
@@ -64,6 +65,7 @@ Tùy chọn chính:
   --sft-ckpt PATH        Đường dẫn checkpoint Sau SFT thật (.pt).
   --lstm-ckpt PATH       Đường dẫn checkpoint LSTM thật (.pt, tùy chọn khi eval).
   --tokenizer PATH       Đường dẫn tokenizer.json (V=16,384).
+  --hf-repo REPO_ID      Kho Hugging Face Hub tải tệp còn thiếu (VD: bach11/mini-gpt-vi).
   --ckpt-dir DIR         Thư mục lưu checkpoint huấn luyện mới.
   --log-dir DIR          Thư mục lưu CSV/manifest/TensorBoard logs.
   --results-dir DIR      Thư mục đọc/ghi JSON kết quả (mặc định: results).
@@ -108,6 +110,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --tokenizer)
       TOKENIZER_PATH="${2:-}"
+      shift 2
+      ;;
+    --hf-repo)
+      HF_REPO="${2:-}"
       shift 2
       ;;
     --ckpt-dir)
@@ -346,6 +352,33 @@ require_pretrain_data() {
       exit 1
     fi
   done
+}
+
+download_hf_file() {
+  local repo_id="$1"
+  local filename="$2"
+  "${PYTHON_BIN}" - "${repo_id}" "${filename}" <<'PY'
+import sys
+from pathlib import Path
+from huggingface_hub import hf_hub_download
+
+path = hf_hub_download(repo_id=sys.argv[1], filename=sys.argv[2])
+print(Path(path).as_posix())
+PY
+}
+
+maybe_resolve_from_hf() {
+  local current_path="$1"
+  local hf_filename="$2"
+  if [ -n "${current_path}" ] && [ -f "${current_path}" ]; then
+    echo "${current_path}"
+    return 0
+  fi
+  if [ -n "${HF_REPO}" ] && [ "${PRINT_ONLY}" -eq 0 ]; then
+    download_hf_file "${HF_REPO}" "${hf_filename}"
+    return 0
+  fi
+  echo "${current_path}"
 }
 
 detect_cuda_count() {
@@ -608,6 +641,12 @@ run_sft() {
   pre_ckpt="$(resolve_pretrain_ckpt)"
   gpu_count="$(detect_cuda_count)"
 
+  if [ -n "${HF_REPO}" ] && [ "${PRINT_ONLY}" -eq 1 ]; then
+    echo "[HF HUB] Sẽ tự tải các tệp còn thiếu từ ${HF_REPO}"
+  fi
+  tok_path="$(maybe_resolve_from_hf "${tok_path}" "tokenizer.json")"
+  pre_ckpt="$(maybe_resolve_from_hf "${pre_ckpt}" "gpt_20m_ckpt_best.pt")"
+
   require_file "${sft_dir}/sft_train.jsonl" "sft_train.jsonl của Thành viên A"
   require_file "${sft_dir}/sft_val.jsonl" "sft_val.jsonl của Thành viên A"
   require_file "${tok_path}" "tokenizer.json"
@@ -636,6 +675,13 @@ run_eval() {
   tok_path="$(resolve_tokenizer_path "${data_dir}")"
   pre_ckpt="$(resolve_pretrain_ckpt)"
   sft_ckpt_resolved="$(resolve_sft_ckpt)"
+
+  if [ -n "${HF_REPO}" ] && [ "${PRINT_ONLY}" -eq 1 ]; then
+    echo "[HF HUB] Sẽ tự tải các tệp còn thiếu từ ${HF_REPO}"
+  fi
+  tok_path="$(maybe_resolve_from_hf "${tok_path}" "tokenizer.json")"
+  pre_ckpt="$(maybe_resolve_from_hf "${pre_ckpt}" "gpt_20m_ckpt_best.pt")"
+  sft_ckpt_resolved="$(maybe_resolve_from_hf "${sft_ckpt_resolved}" "ckpt_sft_best.pt")"
 
   require_file "${tok_path}" "tokenizer.json"
   require_file "${pre_ckpt}" "checkpoint Pre-train GPT-20M"
@@ -705,17 +751,31 @@ run_demo() {
   pre_ckpt="$(resolve_pretrain_ckpt)"
   sft_ckpt_resolved="$(resolve_sft_ckpt)"
 
-  require_file "${tok_path}" "tokenizer.json"
-  require_file "${pre_ckpt}" "checkpoint Pre-train GPT-20M"
-
   local -a demo_args=(
-    "--pretrain-ckpt" "${pre_ckpt}"
-    "--tokenizer" "${tok_path}"
     "--host" "${DEMO_HOST}"
     "--port" "${DEMO_PORT}"
   )
-  if [ -n "${sft_ckpt_resolved}" ]; then
-    demo_args+=("--sft-ckpt" "${sft_ckpt_resolved}")
+  if [ -n "${HF_REPO}" ]; then
+    if [ "${PRINT_ONLY}" -eq 1 ]; then
+      echo "[HF HUB] Sẽ tự tải các tệp còn thiếu từ ${HF_REPO}"
+    fi
+    demo_args+=("--hf-repo" "${HF_REPO}")
+    if [ -f "${pre_ckpt}" ]; then
+      demo_args+=("--pretrain-ckpt" "${pre_ckpt}")
+    fi
+    if [ -f "${tok_path}" ]; then
+      demo_args+=("--tokenizer" "${tok_path}")
+    fi
+    if [ -n "${sft_ckpt_resolved}" ] && [ -f "${sft_ckpt_resolved}" ]; then
+      demo_args+=("--sft-ckpt" "${sft_ckpt_resolved}")
+    fi
+  else
+    require_file "${tok_path}" "tokenizer.json"
+    require_file "${pre_ckpt}" "checkpoint Pre-train GPT-20M"
+    demo_args+=("--pretrain-ckpt" "${pre_ckpt}" "--tokenizer" "${tok_path}")
+    if [ -n "${sft_ckpt_resolved}" ]; then
+      demo_args+=("--sft-ckpt" "${sft_ckpt_resolved}")
+    fi
   fi
 
   log_section "[DEMO — Thành viên B] Khởi chạy Gradio 3 Tab tại http://${DEMO_HOST}:${DEMO_PORT}"
