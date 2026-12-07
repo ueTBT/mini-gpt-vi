@@ -45,6 +45,7 @@ def _find_bash() -> Path | None:
         try:
             probe = subprocess.run(
                 [str(cand), "-c", "echo ok"],
+                check=False,
                 capture_output=True,
                 text=True,
                 timeout=5,
@@ -85,6 +86,7 @@ def test_reproduce_script_bash_cli_and_data_gate(tmp_path: Path) -> None:
 
     syntax = subprocess.run(
         [str(bash_exe), "-n", str(SCRIPT_PATH)],
+        check=False,
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -95,6 +97,7 @@ def test_reproduce_script_bash_cli_and_data_gate(tmp_path: Path) -> None:
 
     help_res = subprocess.run(
         [str(bash_exe), str(SCRIPT_PATH), "--help"],
+        check=False,
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -118,6 +121,7 @@ def test_reproduce_script_bash_cli_and_data_gate(tmp_path: Path) -> None:
             "--work-dir",
             tmp_path.as_posix(),
         ],
+        check=False,
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,
@@ -151,6 +155,7 @@ def test_reproduce_script_bash_cli_and_data_gate(tmp_path: Path) -> None:
             "--python",
             sys.executable,
         ],
+        check=False,
         cwd=REPO_ROOT,
         capture_output=True,
         text=True,

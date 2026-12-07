@@ -20,6 +20,20 @@ dependencies = [
 data = [
     "datasets>=2.18.0",
 ]
+demo = [
+    "gradio>=4.0.0",
+    "matplotlib>=3.7.0",
+    "scipy>=1.10.0",
+    "tqdm>=4.65.0",
+]
+dev = [
+    "pytest>=7.4.0",
+    "ruff>=0.4.0",
+]
+logging = [
+    "tensorboard>=2.14.0",
+    "wandb>=0.16.0",
+]
 
 [tool.setuptools.packages.find]
 where = ["."]

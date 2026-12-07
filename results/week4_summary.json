@@ -1,6 +1,30 @@
 {
   "scaling_law": [
     {
+      "run_id": "gpt_3m_1epoch",
+      "group": "scaling_law",
+      "model_config": "configs/gpt_3m.yaml",
+      "n_params": 2917504,
+      "n_params_non_wpe": 2884736,
+      "n_params_backbone": 787584,
+      "norm_style": "pre",
+      "tie_weights": true,
+      "scale_residual_init": true,
+      "lr": 0.0006,
+      "completed_steps": 3360,
+      "tokens_seen": 220200960,
+      "last_train_loss": 4.4818,
+      "best_val_loss": 4.4061,
+      "val_ppl": 81.95,
+      "test_loss": 4.3301,
+      "test_ppl": 75.95,
+      "test_bpc": 1.6881,
+      "train_time_sec": 732.0,
+      "train_time_hours": 0.2033,
+      "git_commit": "9beca69",
+      "hardware": "Tesla T4 x2"
+    },
+    {
       "run_id": "gpt_6m_scale_1ep",
       "group": "scaling_law",
       "model_config": "configs/gpt_6m.yaml",
