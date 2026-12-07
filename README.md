@@ -1,1 +1,308 @@
-# mini-gpt-vi
+# Mini-GPT Tiếng Việt (`mini-gpt-vi`)
+
+> **Đề tài 9 — Đồ án Môn Học sâu:** *Xây dựng và Đánh giá Mô hình Ngôn ngữ Nhỏ Mini-GPT Tiếng Việt Từ Đầu (20.55M tham số, BPE 16,384 từ vựng)*
+
+Dự án triển khai hoàn chỉnh quy trình xây dựng một mô hình ngôn ngữ Decoder-only Transformer tiếng Việt từ con số 0 (không sử dụng trọng số tiền huấn luyện hay lớp khối Transformer dựng sẵn): từ thu thập & làm sạch ngữ liệu Wikipedia tiếng Việt, huấn luyện bộ tách từ Byte-level BPE, tiền huấn luyện tự hồi quy trên GPU phân tán (`2× NVIDIA Tesla T4` DDP FP16), khảo sát định luật mở rộng (**Scaling Law** `3M–27M`) và nghiên cứu phân rã kiến trúc (**Micro-Ablation** & **Vocab Ablation**), đối chứng định lượng với hai mô hình cơ sở (**3-gram Kneser-Ney** và **LSTM 2 tầng**), hậu huấn luyện theo chỉ dẫn (**SFT** trên `vi-alpaca`), trực quan hóa **Causal Attention Map**, đến ứng dụng **Demo Gradio 3 Tab** và kịch bản tái tạo thực nghiệm **`reproduce_results.sh`**.
+
+---
+
+## Mục lục
+
+1. [Thành viên Nhóm & Phân công Đóng góp](#1-thành-viên-nhóm--phân-công-đóng-góp)
+2. [Kiến trúc Mini-GPT & Ranh giới Tự cài đặt](#2-kiến-trúc-mini-gpt--ranh-giới-tự-cài-đặt)
+3. [Dữ liệu, BPE Tokenizer & Trọng số Checkpoint](#3-dữ-liệu-bpe-tokenizer--trọng-số-checkpoint)
+4. [Kết quả Thực nghiệm Chính](#4-kết-quả-thực-nghiệm-chính)
+5. [Cấu trúc Mã nguồn](#5-cấu-trúc-mã-nguồn)
+6. [Hướng dẫn Cài đặt & Tái tạo Thực nghiệm (`reproduce_results.sh`)](#6-hướng-dẫn-cài-đặt--tái-tạo-thực-nghiệm-reproduce_resultssh)
+7. [Demo Tương tác Gradio 3 Tab (`app.py`)](#7-demo-tương-tác-gradio-3-tab-appy)
+8. [Tài liệu Đặc tả, Hồ sơ Nộp bài & Khai báo Công cụ AI](#8-tài-liệu-đặc-tả-hồ-sơ-nộp-bài--khai-báo-công-cụ-ai)
+
+---
+
+## 1. Thành viên Nhóm & Phân công Đóng góp
+
+- **Mã nhóm / Nhánh chính:** `[TODO: Điền mã nhóm — NhomXX]` | **Tỷ lệ đóng góp:** `33.3% / 33.3% / 33.3%`
+
+| Vai trò | Thành viên & Tài khoản GitHub / Kaggle | Tỷ lệ | Phạm vi Module & Sản phẩm Chính |
+| :--- | :--- | :---: | :--- |
+| **Thành viên A**<br>*(Data, Tokenizer & SFT Lead)* | `[TODO: Họ tên & MSSV Thành viên A]`<br>GitHub: `xuanbach11` · Kaggle: `nxb1102` | **33.3%** | Pipeline làm sạch Wikipedia (`NFC`, SHA-1 exact dedup, MinHash LSH, chia 90/5/5 theo `doc_id`, kiểm toán `0` rò rỉ) trong [src/data/](src/data/), huấn luyện BPE `16,384` / `8,192` & đóng gói `uint16` trong [src/tokenizer/](src/tokenizer/), lọc `vi-alpaca` & huấn luyện SFT (`ignore_index=-100`) trong [src/train/sft.py](src/train/sft.py) & [src/train/sft_data.py](src/train/sft_data.py), đặc tả [docs/02_data_spec.md](docs/02_data_spec.md). |
+| **Thành viên B**<br>*(Model & Pre-training Lead)* | **Trần Đức Trung** `[TODO: MSSV]`<br>GitHub: `Trung` · Kaggle: `trantrung2435` | **33.3%** | Tự cài kiến trúc Transformer (`GPTConfig`, `CausalSelfAttention`, `MLP`, `TransformerBlock`, `GPT`, KV-Cache, CTRL `repetition_penalty`) trong [src/models/gpt.py](src/models/gpt.py), 5 cấu hình [configs/](configs/), pipeline pre-train `FP16 AMP + T4 x2 DDP + Atomic Resume` [src/train/train_lm.py](src/train/train_lm.py), [notebooks/kaggle_runner.ipynb](notebooks/kaggle_runner.ipynb), thực nghiệm Scaling Law (`3M..27M`) & Micro-Ablation (`3M`), Lưới Sampling 12 cấu hình & Attention Map [src/train/sample_grid.py](src/train/sample_grid.py), Demo Gradio 3 Tab [app.py](app.py), kịch bản [reproduce_results.sh](reproduce_results.sh) & bộ test `test_gpt` / `test_checkpoint` / `test_sampling` / `test_app` / `test_reproduce_script`, đặc tả [docs/04_training_spec.md](docs/04_training_spec.md). |
+| **Thành viên C**<br>*(Baselines, Eval & Analysis Lead)* | `[TODO: Họ tên & MSSV Thành viên C]`<br>GitHub / Kaggle: `ueTBT` | **33.3%** | Mô hình cơ sở 3-gram Kneser-Ney [src/models/ngram_lm.py](src/models/ngram_lm.py) & LSTM 2 tầng [src/models/lstm_lm.py](src/models/lstm_lm.py) + [src/train/train_lstm.py](src/train/train_lstm.py), bộ đo chuẩn (`PPL`, `BPC`, `Distinct-1/2`, `Rep-4`) & 50 prompt cố định trong [src/eval/](src/eval/), vẽ biểu đồ tổng hợp & quy trình Human Eval trong [src/analysis/](src/analysis/), quản trị PR & báo cáo Overleaf. |
+
+---
+
+## 2. Kiến trúc Mini-GPT & Ranh giới Tự cài đặt
+
+### 2.1. Các mốc cấu hình mô hình (`configs/gpt_*.yaml`)
+
+Tất cả cấu hình dùng chung bộ từ điển BPE `V = 16,384`, độ dài ngữ cảnh `T = 256`, **Pre-LayerNorm**, **Weight Tying** (`lm_head.weight = wte.weight`), hàm kích hoạt **GELU** ($d_{\text{ff}} = 4 d_{\text{model}}$), không bias trên `Linear`/`LayerNorm` (`bias = false`), và thu nhỏ độ lệch chuẩn khởi tạo các lớp chiếu residual theo $0.02 / \sqrt{2L}$ (Radford et al., 2019). Số tham số duy nhất dưới đây khớp chính xác với `GPT.count_parameters()` (đã khử trùng lặp qua `p.data_ptr()`):
+
+| Mốc cấu hình | Tệp YAML | $L$ | $H$ | $d_{\text{model}}$ | $d_{\text{head}}$ | Tham số Backbone | Tổng tham số duy nhất ($N_{\text{total}}$) | Tốc độ tham chiếu T4 FP16 (`B=16`) | Peak VRAM (`MB`) |
+| :--- | :--- | :---: | :---: | :---: | :---: | ---: | ---: | ---: | ---: |
+| **3M** *(Ablation & Pilot)* | [configs/gpt_3m.yaml](configs/gpt_3m.yaml) | 4 | 4 | 128 | 32 | 787,584 | **2,917,504** | 166,065.3 tok/s | 1,018.2 |
+| **6M** *(Scaling)* | [configs/gpt_6m.yaml](configs/gpt_6m.yaml) | 6 | 6 | 192 | 32 | 2,656,704 | **5,851,584** | 101,617.7 tok/s | 1,294.8 |
+| **10M** *(Scaling)* | [configs/gpt_10m.yaml](configs/gpt_10m.yaml) | 8 | 8 | 256 | 32 | 6,295,808 | **10,555,648** | 64,582.5 tok/s | 1,687.1 |
+| **20M (Mô hình chính)** | [configs/gpt_20m.yaml](configs/gpt_20m.yaml) | 8 | 6 | 384 | 64 | 14,162,304 | **20,552,064** | 53,414.9 tok/s | 1,875.8 |
+| **27M** *(Scaling)* | [configs/gpt_27m.yaml](configs/gpt_27m.yaml) | 12 | 6 | 384 | 64 | 21,243,264 | **27,633,024** | 38,498.9 tok/s | 2,370.1 |
+
+### 2.2. Ranh giới "Tự cài đặt từ đầu" vs "Thư viện sử dụng"
+
+| Thành phần | Mức độ cài đặt | Chi tiết trong mã nguồn |
+| :--- | :--- | :--- |
+| Kiến trúc Transformer (`CausalSelfAttention`, `causal_mask`, `MLP`, `TransformerBlock`, `GPT`, KV-Cache) | **Tự cài đặt 100%** bằng lớp cơ sở `torch.nn` | Không gọi `nn.Transformer*`, `transformers.AutoModel`, hoặc `F.scaled_dot_product_attention` |
+| Chiến lược giải mã (`Greedy`, `Temperature`, `Top-k`, `Nucleus Top-p`, CTRL `Repetition Penalty`) | **Tự cài đặt 100%** | `GPT.generate()` và `GPT.predict_next_token_probs()` trong [src/models/gpt.py](src/models/gpt.py) |
+| Vòng lặp Pre-training, `Linear Warmup + Cosine Decay`, phân nhóm `weight_decay`, DDP shard & Watchdog | **Tự cài đặt 100%** | [src/train/train_lm.py](src/train/train_lm.py) |
+| Mô hình cơ sở 3-gram Interpolated Kneser-Ney & bộ đo PPL/BPC/Distinct-$n$/Rep-4 | **Tự cài đặt 100%** | [src/models/ngram_lm.py](src/models/ngram_lm.py), [src/eval/metrics.py](src/eval/metrics.py) |
+| Hạ tầng tính toán tensor, tự động vi phân, đọc `uint16`, tokenization, biểu đồ & giao diện | **Thư viện chuẩn** | `torch` (tensor/autograd/AMP/DDP), `tokenizers` (BPE), `numpy` (`memmap`), `matplotlib`, `gradio` |
+
+---
+
+## 3. Dữ liệu, BPE Tokenizer & Trọng số Checkpoint
+
+### 3.1. Bộ dữ liệu Pre-training & SFT đã đóng băng
+
+- **Ngữ liệu Pre-training (Wikipedia tiếng Việt `wikimedia/wikipedia`, `20231101.vi`):**
+  - Từ `1,288,680` bài viết thô, sau chuẩn hóa **Unicode NFC**, lọc nhiễu/bảng MediaWiki, khử trùng lặp đoạn văn bằng SHA-1 (`194,608` đoạn trùng) và khử trùng lặp gần ở mức bài viết bằng MinHash LSH (`1,837` bài), còn **`354,217` bài viết sạch**.
+  - Chia theo `doc_id` (tỷ lệ `90% / 5% / 5%`, `seed = 42`), kiểm toán đạt **`0` rò rỉ** chéo tập và `0` tài liệu sai NFC ([docs/02_data_spec.md](docs/02_data_spec.md)).
+  - **Mã hóa nhị phân `np.uint16` (`<u2`) với BPE `16,384` từ vựng:**
+    - `train.bin`: **`220,188,513` tokens** (`419.98 MB`, `318,795` bài, `817,152,667` ký tự NFC)
+    - `val.bin`: **`12,244,888` tokens** (`23.36 MB`, `17,711` bài, `45,466,104` ký tự NFC)
+    - `test.bin`: **`12,023,780` tokens** (`22.93 MB`, `17,711` bài, `44,493,828` ký tự NFC)
+  - **4 Special Tokens cố định:** `0: <|pad|>`, `1: <|endoftext|>`, `2: <|user|>`, `3: <|assistant|>`.
+- **Ngữ liệu Instruction-Tuning SFT (`bkai-foundation-models/vi-alpaca`):**
+  - Lọc nhiễu/placeholder/rò rỉ AI & cắt độ dài `< 256` tokens từ `50,006` mẫu thô còn `28,703` mẫu sạch; trích chọn tất định **`4,000` mẫu train** (21–255 tokens) và **`200` mẫu validation** (30–252 tokens), định dạng `<|user|>\n...\n<|assistant|>\n...<|endoftext|>`.
+
+### 3.2. Kho Dữ liệu & Checkpoint Công khai
+
+> Các tệp `.bin`, `.jsonl`, `.pt` không theo dõi trực tiếp trên Git (theo [.gitignore](.gitignore)) và được lưu tập trung trên Kaggle Datasets / Hugging Face Hub:
+
+- **Kaggle Dataset Dữ liệu Pre-train & SFT (A):** `/kaggle/input/datasets/nxb1102/mini-gpt-vi-data` (`train.bin`, `val.bin`, `test.bin`, `tokenizer.json`, `meta.json`, `sft_train.jsonl`, `sft_val.jsonl`)
+- **Kaggle Dataset Checkpoint Pre-train (B):** `/kaggle/input/datasets/tbt326/mini-gpt-vi-checkpoint/gpt_20m_ckpt_best.pt`
+- **Checkpoint Sau SFT (A):** `[TODO: Điền link Hugging Face Hub / Kaggle Dataset Public cho ckpt_sft_best.pt và gpt_20m_ckpt_best.pt]`
+
+---
+
+## 4. Kết quả Thực nghiệm Chính
+
+Toàn bộ kết quả định lượng dưới đây được ghi nhận nguyên gốc từ nhật ký thực nghiệm thực tế tại [docs/06_experiment_log.csv](docs/06_experiment_log.csv) và thư mục [results/](results/).
+
+### 4.1. So sánh Baselines vs Mini-GPT 20M (Pre-train & SFT)
+
+| Mô hình | Số tham số | Token huấn luyện | Phần cứng | Val Loss | Test Loss | Test PPL ($\downarrow$) | Test BPC ($\downarrow$) |
+| :--- | ---: | ---: | :--- | :---: | :---: | :---: | :---: |
+| **3-gram Kneser-Ney** ($d=0.75$) | — | 220,188,513 | Kaggle CPU | — | 4.0976 | 60.20 | 1.5975 |
+| **LSTM 2 tầng** (`E=512, H=512`) | 12,591,104 | 81,920,000 | 1× Tesla T4 | 4.9452 | 4.9325 | 138.73 | 1.9230 |
+| **Mini-GPT 20M** *(Pre-train 2 epochs)* | **20,552,064** | **440,401,920** | 2× Tesla T4 (DDP) | **3.2415** *(C: 3.2013)* | **3.1789** | **24.02** | **1.2393** *(C: 1.2394)* |
+| **Mini-GPT 20M** *(Sau SFT 3 epochs)* | 20,552,064 | 3,000 steps (`vi-alpaca`) | 1× Tesla T4 | **2.3438** *(từ 2.8363)* | — | *(Val PPL: 10.42)* | — |
+
+<p align="center">
+  <img src="report/figures/training_curves.png" alt="Đường cong huấn luyện LSTM vs Mini-GPT vs 3-gram" width="49%" />
+  <img src="report/figures/ppl_bpc_comparison.png" alt="So sánh Test PPL và Test BPC giữa 3-gram, LSTM và Mini-GPT" width="49%" />
+</p>
+
+### 4.2. Định luật Mở rộng (Scaling Law: `3M – 27M` trên cùng ngân sách `220.20M` tokens)
+
+Cả 5 cấu hình được huấn luyện bình đẳng trên cùng tập `train.bin`/`val.bin`/`test.bin` với đúng `3,360` optimizer steps (`65,536` tokens/step $\Rightarrow$ `220,200,960` tokens, `lr = 6e-4`, `seed = 42`):
+
+| Mốc mô hình | $N_{\text{total}}$ | $N_{\text{backbone}}$ | Val Loss | Test Loss | Test PPL ($\downarrow$) | Test BPC ($\downarrow$) | Thời gian (`2× T4`) |
+| :--- | ---: | ---: | :---: | :---: | :---: | :---: | ---: |
+| **GPT-3M** | 2,917,504 | 787,584 | 4.4061 | 4.3301 | 75.95 | 1.6881 | 732.00s (0.20h) |
+| **GPT-6M** | 5,851,584 | 2,656,704 | 3.9673 | 3.8974 | 49.27 | 1.5194 | 1,165.52s (0.32h) |
+| **GPT-10M** | 10,555,648 | 6,295,808 | 3.6651 | 3.5985 | 36.54 | 1.4029 | 1,749.69s (0.49h) |
+| **GPT-20M** *(1 epoch)* | 20,552,064 | 14,162,304 | 3.4271 | 3.3647 | 28.92 | 1.3118 | 2,068.27s (0.57h) |
+| **GPT-27M** | 27,633,024 | 21,243,264 | **3.3550** | **3.2921** | **26.90** | **1.2835** | 2,884.90s (0.80h) |
+
+- Khớp quy luật lũy thừa trên `results/week4_scaling_summary.csv`:
+  $$L(N_{\text{total}}) = 26.32 \cdot N_{\text{total}}^{-0.1221} \quad (R^2 = 0.9876), \qquad L(N_{\text{backbone}}) = 13.65 \cdot N_{\text{backbone}}^{-0.0848} \quad (R^2 = 0.9974)$$
+
+### 4.3. Nghiên cứu Phân rã Kiến trúc (Micro-Ablation `GPT-3M`) & Vocab Ablation (`8k` vs `16k`)
+
+- **Micro-Ablation trên `GPT-3M`** (cố định `1,500` steps = `98,304,000` tokens, `2× Tesla T4`):
+
+| Biến thể | Số tham số | Test Loss | Test PPL ($\downarrow$) | Test BPC ($\downarrow$) | Chênh lệch Loss so với Baseline |
+| :--- | ---: | :---: | :---: | :---: | :---: |
+| **Baseline** (`Pre-LN`, `Tied`, `Scaled Init`) | 2,917,504 | 4.7876 | 120.02 | 1.8665 | `0.0000` |
+| **Post-LayerNorm** (`--norm_style post`) | 2,917,504 | 4.9763 | 144.93 | 1.9400 | **`+0.1887`** *(hội tụ kém hơn rõ rệt)* |
+| **Untied Weights** (`--no_tie_weights`) | 5,014,656 *(+71.9%)* | 4.6221 | 101.71 | 1.8020 | `-0.1655` *(tốn +2.10M tham số)* |
+| **Unscaled Residual** (`--no_scale_residual_init`) | 2,917,504 | 4.8126 | 123.05 | 1.8762 | `+0.0250` |
+
+- **Vocab Ablation Pilot của Thành viên A** (`GPT-3M`, `300` steps CPU, `153,600` tokens, `128` tài liệu test = `366,348` ký tự NFC):
+  - **`V = 8,192`** (`1.87M` params, `3.6364` ký tự/token): `Test PPL = 1,208.97` | `Test BPC = 2.8159`.
+  - **`V = 16,384`** (`2.92M` params, `3.7722` ký tự/token): `Test PPL = 1,321.26` | **`Test BPC = 2.7484`** *(khẳng định không được dùng token-level PPL để so sánh chéo hai tokenizer khác kích thước từ điển; phải quy về `BPC`)*.
+
+<p align="center">
+  <img src="report/figures/scaling_law.png" alt="Đường cong Scaling Law 3M-27M" width="49%" />
+  <img src="report/figures/ablation_study.png" alt="Kết quả Micro-Ablation trên GPT-3M" width="49%" />
+</p>
+
+### 4.4. Đánh giá Sinh Văn bản, Lưới Sampling 12 Cấu hình & Attention Map Tiếng Việt
+
+- **Chất lượng sinh trên 50 prompt chuẩn (`max_new_tokens = 80`, `T = 0.8, k = 40, p = 0.9, seed = 42`):**
+  - `LSTM 2 tầng` ([lstm_gen_eval.json](results/lstm_gen_eval.json)): `Distinct-1 = 0.2445` | `Distinct-2 = 0.6356` | `Rep-4 = 0.0258`
+  - `Mini-GPT 20M (Pre-train)` ([gpt_gen_eval.json](results/gpt_gen_eval.json)): **`Distinct-1 = 0.2842`** | **`Distinct-2 = 0.6553`** | `Rep-4 = 0.1174`
+  - `Mini-GPT 20M (Sau SFT, sft_format)` ([gpt_sft_gen_eval.json](results/gpt_sft_gen_eval.json)): `Distinct-1 = 0.2815` | `Distinct-2 = 0.5895` | `Rep-4 = 0.2108` *(trả lời đúng trọng tâm câu hỏi và biết dừng tại `<|endoftext|>`, ví dụ câu hỏi #11 về Thủ đô Việt Nam đáp chuẩn `"thủ đô của Việt Nam là Hà Nội."`)*
+- **Lưới Sampling 12 cấu hình tách biến trên GPT-20M (`max_new_tokens = 128`, 600 mẫu):**
+  - `Greedy (T=0.0)`: thoái hóa lặp cụm nặng (`Distinct-1 = 0.0779`, `Rep-4 = 0.8091`).
+  - `T = 1.0` (tắt `k, p`): giảm lặp hơn 160 lần (`Rep-4 = 0.0050`, `Distinct-2 = 0.8953`).
+  - `Top-p = 0.9` ($T=1.0$): cân bằng độ phong phú & lọc đuôi vô nghĩa (`Distinct-2 = 0.8349`, `Rep-4 = 0.0208`).
+  - Tổ hợp thực dụng mặc định `(T=0.8, Top-p=0.9)`: `Distinct-1 = 0.2673`, `Distinct-2 = 0.6685`, `Rep-4 = 0.1119`.
+  - Bổ sung **CTRL `repetition_penalty = 1.25`** trên `app.py` (kiểm chứng trực tiếp với prompt #21 chế độ `Greedy T=0.0`): giảm `Rep-4` từ **`0.8800` $\to$ `0.0000`** (Pre-train) và từ **`0.4545` $\to$ `0.0000`** (Sau SFT).
+- **Chuyên môn hóa Attention Head Tiếng Việt (`8 × 6 = 48` heads):**
+  - **`L3·H1` (Ghép từ liền trước $t-1$):** `prev_token_score = 0.9031`, ghép chặt các từ ghép hai âm tiết (*"Tr"+"í"*, *"tuệ"*, *"nhân"+"tạo"*, *"Thủ"+"đô"*).
+  - **`L5·H5` (Ngữ cảnh xa $j \le t-3$):** `long_range_score = 0.5179`, liên kết động từ/đại từ về chủ ngữ và thực từ đầu câu.
+  - **`L4·H5` (Neo đầu câu BOS Sink):** `bos_anchor_score = 0.8707`, điều tiết xác suất dư thừa tại token khởi đầu.
+
+<p align="center">
+  <img src="report/figures/sampling_grid.png" alt="Ảnh hưởng của Temperature, Top-k và Top-p lên Distinct-1/2 và Rep-4" width="49%" />
+  <img src="report/figures/attention_maps.png" alt="Bản đồ nhiệt Causal Self-Attention tiếng Việt trên các Head tiêu biểu" width="49%" />
+</p>
+
+---
+
+## 5. Cấu trúc Mã nguồn
+
+```text
+mini-gpt-vi/
+├── app.py                              # Ứng dụng Demo Gradio 3 Tab (Pre-train vs SFT, Top-N, Attention Map)
+├── reproduce_results.sh                # Kịch bản tái tạo toàn bộ quy trình A/B/C (chuẩn LF, +x)
+├── pyproject.toml                      # Khai báo package và phụ thuộc cốt lõi
+├── requirements.txt                    # Danh sách thư viện cài đặt (PyTorch, tokenizers, gradio, ...)
+├── configs/
+│   └── gpt_{3m,6m,10m,20m,27m}.yaml    # 5 cấu hình Scaling Law của Mini-GPT
+├── docs/
+│   ├── 02_data_spec.md                 # Đặc tả dữ liệu, kiểm toán rò rỉ, BPE & SFT (A)
+│   ├── 04_training_spec.md             # Đặc tả kiến trúc, Pre-train, Scaling, Sampling & Demo (B)
+│   └── 06_experiment_log.csv           # Nhật ký tổng hợp 15 lượt thực nghiệm thật của cả nhóm
+├── notebooks/
+│   └── kaggle_runner.ipynb             # Notebook điều phối chung cho GPU Kaggle T4 / T4 x2
+├── report/
+│   └── figures/                        # Các biểu đồ vector (.pdf) và ảnh 300 DPI (.png) cho báo cáo ACL
+├── results/
+│   ├── ngram_3_results.json            # Kết quả test Baseline 3-gram Kneser-Ney (C)
+│   ├── lstm_results.json               # Kết quả train/test Baseline LSTM 2 tầng (C)
+│   ├── gpt_results.json                # Lịch sử huấn luyện & test GPT-20M chính 2 epochs (B)
+│   ├── gpt_20m_eval.json               # Đánh giá độc lập GPT-20M trên toàn bộ test.bin (C)
+│   ├── {lstm,gpt,gpt_sft}_gen_eval.json# Kết quả sinh 50 prompt của 3 mô hình (C)
+│   ├── week4_{scaling,ablation}_summary.csv & week4_summary.json
+│   └── sampling_grid/                  # Lưới Sampling 12 cấu hình & thống kê 48 Attention Heads (B)
+├── src/
+│   ├── data/                           # download_wiki.py, clean.py, dedup.py, split.py, audit.py, prepare_pretrain.py, prepare_sft.py
+│   ├── tokenizer/                      # bpe.py, train_bpe.py, encode_bin.py
+│   ├── models/                         # gpt.py (B), ngram_lm.py (C), lstm_lm.py (C)
+│   ├── train/                          # train_lm.py (B), sample_grid.py (B), train_lstm.py (C), sft.py & sft_data.py (A)
+│   ├── eval/                           # metrics.py, eval_ngram.py, generate_eval.py, eval_prompts.json (50 câu)
+│   └── analysis/                       # plot_results.py, human_eval.py (C)
+└── tests/                              # 56 kiểm thử đơn vị & tích hợp (CPU)
+    ├── test_data_pipeline.py           # Làm sạch NFC, MinHash LSH, chia 90/5/5 không rò rỉ
+    ├── test_tokenizer.py               # 4 special tokens, round-trip 100 câu, uint16 .bin
+    ├── test_sft_masking.py             # Mặt nạ -100 SFT & khói CPU
+    ├── test_gpt.py                     # Causal mask, init loss ln(V), 5 YAML, KV-Cache, repetition_penalty
+    ├── test_checkpoint.py              # DDP, memmap/RAM parity, atomic save & exact resume
+    ├── test_sampling.py                # Data Gate, lưới 12 cấu hình, heatmap attention
+    ├── test_app.py                     # Zero-Fabrication Gate, 3 Tab Gradio, BPE Token Inspector
+    └── test_reproduce_script.py        # Kiểm chứng định dạng LF, cú pháp Bash và cờ CLI của reproduce_results.sh
+```
+
+---
+
+## 6. Hướng dẫn Cài đặt & Tái tạo Thực nghiệm (`reproduce_results.sh`)
+
+### 6.1. Cài đặt môi trường
+
+```bash
+git clone https://github.com/ueTBT/mini-gpt-vi.git
+cd mini-gpt-vi
+pip install -r requirements.txt
+```
+
+### 6.2. Kiểm chứng nhanh trên mọi máy sạch (`verify`)
+
+Chạy một lệnh duy nhất để kiểm tra toàn bộ **56 unit tests**, self-test `metrics.py`, 4 luồng `--dry_run` của baselines/eval, tái tạo toàn bộ biểu đồ từ [results/](results/) vào thư mục tạm hệ thống (không làm bẩn repo) và đối chiếu bảng số liệu tổng hợp:
+
+```bash
+bash reproduce_results.sh
+```
+
+### 6.3. Các chế độ tái tạo đầy đủ (`--mode`)
+
+Xem trước toàn bộ danh sách lệnh A $\to$ C $\to$ B $\to$ Eval mà không thực thi nặng:
+
+```bash
+bash reproduce_results.sh --mode full --include-data --print-only
+```
+
+Chạy từng giai đoạn trên máy có GPU CUDA hoặc Kaggle (`--nproc 2` cho `Tesla T4 x2`):
+
+```bash
+# 1. Tái tạo toàn bộ biểu đồ PDF/PNG trực tiếp vào report/figures/ từ results/
+bash reproduce_results.sh --mode figures
+
+# 2. (Tùy chọn — Thành viên A) Tải Wikipedia vi, làm sạch, train BPE 16k & tạo bin/SFT
+bash reproduce_results.sh --mode data --data-dir data/processed/bin_16k --sft-data-dir data/processed/sft
+
+# 3. (Thành viên C) Đánh giá 3-gram Kneser-Ney và huấn luyện LSTM 2 tầng
+bash reproduce_results.sh --mode baselines --data-dir /kaggle/input/datasets/nxb1102/mini-gpt-vi-data
+
+# 4. (Thành viên B) Pre-train Mini-GPT 20M chính (2 epochs = 6,720 steps, DDP T4 x2)
+bash reproduce_results.sh --mode pretrain --data-dir /kaggle/input/datasets/nxb1102/mini-gpt-vi-data
+
+# 5. (Thành viên B) Chạy 5 mốc Scaling Law (3M..27M) & 4 biến thể Micro-Ablation 3M
+bash reproduce_results.sh --mode scaling --data-dir /kaggle/input/datasets/nxb1102/mini-gpt-vi-data
+bash reproduce_results.sh --mode ablation --data-dir /kaggle/input/datasets/nxb1102/mini-gpt-vi-data
+
+# 6. (Thành viên A) Instruction-Tuning SFT 3 epochs nạp trực tiếp checkpoint Pre-train GPT-20M
+bash reproduce_results.sh --mode sft --pretrain-ckpt checkpoints/gpt_20m_main/ckpt_best.pt
+
+# 7. Đánh giá sinh 50 prompt, Lưới Sampling 12 cấu hình, Attention Map & vẽ biểu đồ
+bash reproduce_results.sh --mode eval --pretrain-ckpt /path/to/gpt_20m_ckpt_best.pt --sft-ckpt /path/to/ckpt_sft_best.pt --tokenizer /path/to/tokenizer.json
+```
+
+> **Trên Kaggle Notebook:** Mở [notebooks/kaggle_runner.ipynb](notebooks/kaggle_runner.ipynb), khai báo Kaggle Secret `GITHUB_TOKEN`, gắn dataset `nxb1102/mini-gpt-vi-data` và thực thi các cell tương ứng.
+
+---
+
+## 7. Demo Tương tác Gradio 3 Tab (`app.py`)
+
+Khởi chạy ứng dụng Demo cục bộ (tự động nhận checkpoint Pre-train, checkpoint Sau SFT thật và `tokenizer.json`, hoặc nạp trực tiếp trên giao diện / từ Hugging Face Hub theo nguyên tắc Zero-Fabrication):
+
+```bash
+python -u app.py \
+  --pretrain-ckpt /path/to/gpt_20m_ckpt_best.pt \
+  --sft-ckpt /path/to/ckpt_sft_best.pt \
+  --tokenizer /path/to/tokenizer.json \
+  --host 127.0.0.1 --port 7860
+```
+
+Hoặc dùng trực tiếp qua kịch bản tái tạo: `bash reproduce_results.sh --mode demo`.
+
+**3 Tab chức năng chính:**
+1. **Tab 1 — Sinh văn bản & So sánh Trước / Sau SFT:**
+   - Chọn nhanh từ 50 prompt chuẩn (`eval_prompts.json`), soi trực tiếp từng mảnh BPE subword so với `block_size=256` & bản xem trước khuôn `<|user|>...<|assistant|>` qua **BPE Token Inspector**.
+   - Tùy chỉnh `Temperature`, **`Repetition Penalty` (`1.0–1.5`, công thức CTRL)**, `Top-k`, `Top-p`, `Max New Tokens`, `Seed` (kèm nút **`Đổi seed ngẫu nhiên`**) và 4 preset đối xứng (`Cân bằng`, `Chống lặp rp=1.15`, `Greedy`, `Đa dạng`).
+   - Chạy song song Pre-train vs Sau SFT với thống kê tốc độ (`tok/s`), `Distinct-1`, `Distinct-2`, `Rep-4` tức thời.
+2. **Tab 2 — Xác suất Token Tiếp theo (`Top-N`):**
+   - Chọn prompt chuẩn + `BPE Token Inspector`, mặc định `Top-p = 1.0` hiển thị đầy đủ phân phối Softmax chưa lọc (kèm 3 preset: `Softmax gốc (T=0.8, p=1.0)`, `Lọc Nucleus (T=0.8, p=0.9)`, `Greedy (T=0.0)`), giải thích tự động khi bộ lọc cắt hạng đuôi về `0.00%`, và nút **`Nối token Top-1 và phân tích tiếp`** bảo toàn thẻ `<|user|>/<|assistant|>` cho mô hình Sau SFT.
+3. **Tab 3 — Bản đồ Attention Tiếng Việt:**
+   - Vẽ ma trận Causal Self-Attention tam giác dưới theo `(Layer 0..7, Head 0..5)`, bảng chuyên môn hóa toàn bộ `48` head và 3 nút nhảy nhanh (`L3·H1` từ ghép $t-1$, `L5·H5` ngữ cảnh xa, `L4·H5` neo BOS).
+
+---
+
+## 8. Tài liệu Đặc tả, Hồ sơ Nộp bài & Khai báo Công cụ AI
+
+### 8.1. Tài liệu & Liên kết Theo dõi Dự án
+- **Đặc tả Dữ liệu & SFT (A):** [docs/02_data_spec.md](docs/02_data_spec.md)
+- **Đặc tả Mô hình, Huấn luyện, Sampling & Demo (B):** [docs/04_training_spec.md](docs/04_training_spec.md)
+- **Nhật ký Thực nghiệm Hợp nhất:** [docs/06_experiment_log.csv](docs/06_experiment_log.csv)
+- **Log Huấn luyện chia sẻ Giảng viên (TensorBoard / W&B):** `[TODO: Gắn link TensorBoard / Weights & Biases]`
+- **Video Demo Dự phòng (2–3 phút):** `[TODO: Gắn link Google Drive / YouTube Video Demo]`
+- **Báo cáo Cuối cùng chuẩn ACL (`NhomXX_DeTai09.pdf`):** `[TODO: Gắn link / tên file báo cáo sau khi xuất Overleaf]`
+
+### 8.2. Khai báo Minh bạch Công cụ AI
+Trong quá trình thực hiện, nhóm có sử dụng trợ lý AI hỗ trợ sinh khung kiểm thử đơn vị (`tests/`), rà soát mã nguồn tĩnh (`ruff`), định dạng biểu đồ/LaTeX và soạn tài liệu hướng dẫn. Toàn bộ thiết kế kiến trúc lõi Mini-GPT, quyết định siêu tham số, quy trình xử lý dữ liệu không rò rỉ, chạy thực nghiệm trên GPU T4, kiểm chứng định lượng và phân tích lỗi trong báo cáo đều do các thành viên trực tiếp thực hiện, kiểm tra và làm chủ hoàn toàn.
+
+### 8.3. Tài liệu Tham khảo Chính
+- Vaswani et al. (2017). *Attention Is All You Need*. NeurIPS 2017.
+- Radford et al. (2019). *Language Models are Unsupervised Multitask Learners* (GPT-2 Pre-LN & Residual Scaling).
+- Holtzman et al. (2020). *The Curious Case of Neural Text Degeneration* (Nucleus Top-$p$ Sampling).
+- Kaplan et al. (2020). *Scaling Laws for Neural Language Models*.
+- Keskar et al. (2019). *CTRL: A Conditional Transformer Language Model for Controllable Generation* (Repetition Penalty).
