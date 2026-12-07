@@ -78,7 +78,13 @@ Tất cả cấu hình dùng chung bộ từ điển BPE `V = 16,384`, độ dà
 
 - **Kaggle Dataset Dữ liệu Pre-train & SFT (A):** `/kaggle/input/datasets/nxb1102/mini-gpt-vi-data` (`train.bin`, `val.bin`, `test.bin`, `tokenizer.json`, `meta.json`, `sft_train.jsonl`, `sft_val.jsonl`)
 - **Kaggle Dataset Checkpoint Pre-train (B):** `/kaggle/input/datasets/tbt326/mini-gpt-vi-checkpoint/gpt_20m_ckpt_best.pt`
-- **Checkpoint Sau SFT (A):** `[TODO: Điền link Hugging Face Hub / Kaggle Dataset Public cho ckpt_sft_best.pt và gpt_20m_ckpt_best.pt]`
+- **Kho Trọng số & Tokenizer Công khai (Hugging Face Hub):** [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi) (công khai, gồm đầy đủ `gpt_20m_ckpt_best.pt` `237.28 MB`, `ckpt_sft_best.pt` `237.27 MB`, và `tokenizer.json` `0.63 MB`)
+
+Tải nhanh trọn bộ trọng số & tokenizer về máy hoặc Kaggle chỉ với 1 lệnh:
+
+```bash
+hf download bach11/mini-gpt-vi --local-dir checkpoints/hf_public
+```
 
 ---
 
@@ -255,6 +261,9 @@ bash reproduce_results.sh --mode sft --pretrain-ckpt checkpoints/gpt_20m_main/ck
 
 # 7. Đánh giá sinh 50 prompt, Lưới Sampling 12 cấu hình, Attention Map & vẽ biểu đồ
 bash reproduce_results.sh --mode eval --pretrain-ckpt /path/to/gpt_20m_ckpt_best.pt --sft-ckpt /path/to/ckpt_sft_best.pt --tokenizer /path/to/tokenizer.json
+
+# Hoặc chạy trực tiếp trên máy mới (tự tải checkpoint & tokenizer từ HF Hub nếu chưa có cục bộ):
+bash reproduce_results.sh --mode eval --hf-repo bach11/mini-gpt-vi
 ```
 
 > **Trên Kaggle Notebook:** Mở [notebooks/kaggle_runner.ipynb](notebooks/kaggle_runner.ipynb), khai báo Kaggle Secret `GITHUB_TOKEN`, gắn dataset `nxb1102/mini-gpt-vi-data` và thực thi các cell tương ứng.
@@ -263,9 +272,15 @@ bash reproduce_results.sh --mode eval --pretrain-ckpt /path/to/gpt_20m_ckpt_best
 
 ## 7. Demo Tương tác Gradio 3 Tab (`app.py`)
 
-Khởi chạy ứng dụng Demo cục bộ (tự động nhận checkpoint Pre-train, checkpoint Sau SFT thật và `tokenizer.json`, hoặc nạp trực tiếp trên giao diện / từ Hugging Face Hub theo nguyên tắc Zero-Fabrication):
+Khởi chạy ứng dụng Demo cục bộ (tự động tải từ kho công khai [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi) hoặc đọc checkpoint Pre-train, Sau SFT và `tokenizer.json` cục bộ theo nguyên tắc Zero-Fabrication):
 
 ```bash
+# Cách 1 (Nhanh nhất trên máy mới): Tự tải trọn bộ checkpoint & tokenizer từ Hugging Face Hub
+python -u app.py --hf-repo bach11/mini-gpt-vi --host 127.0.0.1 --port 7860
+# Hoặc qua kịch bản tái tạo:
+bash reproduce_results.sh --mode demo --hf-repo bach11/mini-gpt-vi
+
+# Cách 2: Trỏ trực tiếp tới tệp đã tải về máy / Kaggle
 python -u app.py \
   --pretrain-ckpt /path/to/gpt_20m_ckpt_best.pt \
   --sft-ckpt /path/to/ckpt_sft_best.pt \
@@ -273,7 +288,7 @@ python -u app.py \
   --host 127.0.0.1 --port 7860
 ```
 
-Hoặc dùng trực tiếp qua kịch bản tái tạo: `bash reproduce_results.sh --mode demo`.
+Hoặc dùng kịch bản tái tạo khi đã có sẵn tệp cục bộ: `bash reproduce_results.sh --mode demo`.
 
 **3 Tab chức năng chính:**
 1. **Tab 1 — Sinh văn bản & So sánh Trước / Sau SFT:**
@@ -293,6 +308,7 @@ Hoặc dùng trực tiếp qua kịch bản tái tạo: `bash reproduce_results.
 - **Đặc tả Dữ liệu & SFT (A):** [docs/02_data_spec.md](docs/02_data_spec.md)
 - **Đặc tả Mô hình, Huấn luyện, Sampling & Demo (B):** [docs/04_training_spec.md](docs/04_training_spec.md)
 - **Nhật ký Thực nghiệm Hợp nhất:** [docs/06_experiment_log.csv](docs/06_experiment_log.csv)
+- **Kho Trọng số & Tokenizer Công khai (Hugging Face Hub):** [https://huggingface.co/bach11/mini-gpt-vi](https://huggingface.co/bach11/mini-gpt-vi)
 - **Log Huấn luyện chia sẻ Giảng viên (TensorBoard / W&B):** `[TODO: Gắn link TensorBoard / Weights & Biases]`
 - **Video Demo Dự phòng (2–3 phút):** `[TODO: Gắn link Google Drive / YouTube Video Demo]`
 - **Báo cáo Cuối cùng chuẩn ACL (`NhomXX_DeTai09.pdf`):** `[TODO: Gắn link / tên file báo cáo sau khi xuất Overleaf]`

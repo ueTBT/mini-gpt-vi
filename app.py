@@ -90,6 +90,11 @@ DEFAULT_EVAL_PROMPT_CHOICES: list[str] = [
     "#21 [explanation] Giải thích ngắn gọn khái niệm học máy (Machine Learning) là gì.",
 ]
 
+DEFAULT_HF_REPO = "bach11/mini-gpt-vi"
+DEFAULT_HF_PRETRAIN_FILE = "gpt_20m_ckpt_best.pt"
+DEFAULT_HF_SFT_FILE = "ckpt_sft_best.pt"
+DEFAULT_HF_TOKENIZER_FILE = "tokenizer.json"
+
 
 def _configure_matplotlib() -> None:
     """Cấu hình font hỗ trợ tiếng Việt đầy đủ dấu và hiển thị sắc nét."""
@@ -349,18 +354,24 @@ class DemoEngine:
     ) -> DemoEngine:
         """Khởi tạo ``DemoEngine`` từ đường dẫn thật hoặc Hugging Face Hub."""
         device = resolve_device(device_arg)
-        hf_tok_name = hf_tokenizer_file or ("tokenizer.json" if hf_repo else None)
+        resolved_hf_repo = (
+            hf_repo if hf_repo is not None else os.environ.get("MINIGPT_HF_REPO", "")
+        ).strip() or None
+        hf_tok_name = hf_tokenizer_file or (DEFAULT_HF_TOKENIZER_FILE if resolved_hf_repo else None)
+        hf_pre_name = hf_pretrain_file or (DEFAULT_HF_PRETRAIN_FILE if resolved_hf_repo else None)
+        hf_sft_name = hf_sft_file or (DEFAULT_HF_SFT_FILE if resolved_hf_repo else None)
+
         resolved_tok = resolve_existing_path(
             _candidate_tokenizer_paths(tokenizer_path),
             resource_label="tokenizer.json của Thành viên A",
-            hf_repo=hf_repo,
+            hf_repo=resolved_hf_repo,
             hf_filename=hf_tok_name,
         )
         resolved_pre = resolve_existing_path(
             _candidate_pretrain_paths(pretrain_ckpt),
             resource_label="checkpoint Pre-train Mini-GPT",
-            hf_repo=hf_repo,
-            hf_filename=hf_pretrain_file,
+            hf_repo=resolved_hf_repo,
+            hf_filename=hf_pre_name,
         )
 
         from tokenizers import Tokenizer
@@ -388,12 +399,12 @@ class DemoEngine:
         )
 
         is_explicit_sft, sft_candidates = _candidate_sft_paths(sft_ckpt)
-        if is_explicit_sft or hf_sft_file:
+        if is_explicit_sft or hf_sft_name:
             resolved_sft = resolve_existing_path(
                 sft_candidates,
                 resource_label="checkpoint Sau SFT của Thành viên A",
-                hf_repo=hf_repo,
-                hf_filename=hf_sft_file,
+                hf_repo=resolved_hf_repo,
+                hf_filename=hf_sft_name,
             )
             ok, msg = engine.reload_sft_checkpoint(local_path=str(resolved_sft))
             if not ok:
@@ -1509,15 +1520,25 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
         # ==============================================================
         # ACCORDION NGUỒN CHECKPOINT & NẠP SFT THẬT (ZERO-FABRICATION)
         # ==============================================================
+        def _format_ckpt_info_md(sft_path_label: str) -> str:
+            return (
+                f"- **Pre-train checkpoint:** `{engine.pretrain_info.get('path', '')}`\n"
+                f"- **Tokenizer BPE:** `{engine.pretrain_info.get('vocab_size', '')}` từ vựng\n"
+                f"- **SFT checkpoint:** `{sft_path_label}`\n"
+                f"- **Kho Hugging Face Hub công khai:** [{DEFAULT_HF_REPO}](https://huggingface.co/{DEFAULT_HF_REPO})"
+            )
+
         with gr.Accordion(
             "Nguồn checkpoint & Nạp trọng số SFT (Local / Hugging Face Hub)",
             open=False,
         ):
             ckpt_info_md = gr.Markdown(
-                value=(
-                    f"- **Pre-train checkpoint:** `{engine.pretrain_info.get('path', '')}`\n"
-                    f"- **Tokenizer BPE:** `{engine.pretrain_info.get('vocab_size', '')}` từ vựng\n"
-                    f"- **SFT checkpoint:** `{engine.sft_info.get('path', 'Chưa nạp (đang chờ tệp thật từ Thành viên A)')}`"
+                value=_format_ckpt_info_md(
+                    str(
+                        engine.sft_info.get(
+                            "path", "Chưa nạp (đang chờ tệp thật từ Thành viên A)"
+                        )
+                    )
                 )
             )
             with gr.Row():
@@ -1526,11 +1547,12 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                     placeholder="Ví dụ: D:\\MINI_GPT\\ckpt_sft_best.pt",
                 )
                 sft_hf_repo_input = gr.Textbox(
+                    value=DEFAULT_HF_REPO,
                     label="Hoặc Hugging Face Repo ID",
-                    placeholder="Ví dụ: nxb1102/mini-gpt-vi-checkpoints",
+                    placeholder=f"Ví dụ: {DEFAULT_HF_REPO}",
                 )
                 sft_hf_file_input = gr.Textbox(
-                    value="ckpt_sft_best.pt",
+                    value=DEFAULT_HF_SFT_FILE,
                     label="Tên tệp trên HF Hub",
                 )
             reload_sft_btn = gr.Button("Nạp checkpoint SFT", variant="secondary")
@@ -1881,11 +1903,7 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                 if ok
                 else "Chưa nạp (đang chờ tệp thật từ Thành viên A)"
             )
-            info_md = (
-                f"- **Pre-train checkpoint:** `{engine.pretrain_info.get('path', '')}`\n"
-                f"- **Tokenizer BPE:** `{engine.pretrain_info.get('vocab_size', '')}` từ vựng\n"
-                f"- **SFT checkpoint:** `{sft_path_str}`"
-            )
+            info_md = _format_ckpt_info_md(str(sft_path_str))
             return engine.status_markdown(), info_md, msg
 
         reload_sft_btn.click(
@@ -1905,10 +1923,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--pretrain-ckpt", default=None, help="Đường dẫn checkpoint Pre-train.")
     parser.add_argument("--sft-ckpt", default=None, help="Đường dẫn checkpoint Sau SFT thật (tùy chọn).")
     parser.add_argument("--tokenizer", default=None, help="Đường dẫn tokenizer.json.")
-    parser.add_argument("--hf-repo", default=None, help="Hugging Face Hub repo ID tùy chọn.")
-    parser.add_argument("--hf-pretrain-file", default=None, help="Tên file checkpoint Pre-train trên HF Hub.")
-    parser.add_argument("--hf-sft-file", default=None, help="Tên file checkpoint SFT trên HF Hub.")
-    parser.add_argument("--hf-tokenizer-file", default=None, help="Tên file tokenizer.json trên HF Hub.")
+    parser.add_argument(
+        "--hf-repo",
+        default=None,
+        help=(
+            f"Hugging Face Hub repo ID tùy chọn (VD: '{DEFAULT_HF_REPO}', hoặc đặt "
+            "MINIGPT_HF_REPO). Khi bật sẽ tự mặc định tải gpt_20m_ckpt_best.pt, "
+            "ckpt_sft_best.pt và tokenizer.json nếu chưa có sẵn cục bộ."
+        ),
+    )
+    parser.add_argument(
+        "--hf-pretrain-file",
+        default=None,
+        help=f"Tên file checkpoint Pre-train trên HF Hub (mặc định: {DEFAULT_HF_PRETRAIN_FILE} khi có --hf-repo).",
+    )
+    parser.add_argument(
+        "--hf-sft-file",
+        default=None,
+        help=f"Tên file checkpoint SFT trên HF Hub (mặc định: {DEFAULT_HF_SFT_FILE} khi có --hf-repo).",
+    )
+    parser.add_argument(
+        "--hf-tokenizer-file",
+        default=None,
+        help=f"Tên file tokenizer.json trên HF Hub (mặc định: {DEFAULT_HF_TOKENIZER_FILE} khi có --hf-repo).",
+    )
     parser.add_argument("--device", default="auto", choices=["auto", "cpu", "cuda"], help="Thiết bị chạy.")
     parser.add_argument("--host", default="127.0.0.1", help="Địa chỉ bind server Gradio.")
     parser.add_argument("--port", type=int, default=7860, help="Cổng server Gradio.")
