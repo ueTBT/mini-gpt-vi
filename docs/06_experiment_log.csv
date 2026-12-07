@@ -1,0 +1,13 @@
+run_id,group,model_config,n_params,git_commit,step,tokens_seen,train_loss,val_loss,val_ppl,test_loss,test_ppl,test_bpc,lr,train_time_sec,hardware,notes
+ngram_3_kneser_ney,baseline,3-gram Kneser-Ney (d=0.75),,3844317,,220188513,,4.1185,61.46,4.0976,60.20,1.5975,,885.82,Kaggle CPU,Baseline thong ke 3-gram; eval_time_sec=156.98
+lstm_2layer_12m,baseline,LSTM 2L H512 E512,12591104,ebb4d19,5000,81920000,,4.9452,140.50,4.9325,138.73,1.9230,0.001,3202.99,Tesla T4,Baseline LSTM 2 tang batch_size=64 context=256
+gpt_3m_1epoch,scaling_law,configs/gpt_3m.yaml,2917504,9beca69,3360,220200960,4.4818,4.4061,81.95,4.3301,75.95,1.6881,0.0006,732.00,Tesla T4 x2,Moc Scaling Law 3M (1 epoch)
+gpt_6m_scale_1ep,scaling_law,configs/gpt_6m.yaml,5851584,0873b30,3360,220200960,4.0420,3.9673,52.84,3.8974,49.27,1.5194,0.0006,1165.52,Tesla T4 x2,Moc Scaling Law 6M (1 epoch)
+gpt_10m_scale_1ep,scaling_law,configs/gpt_10m.yaml,10555648,0873b30,3360,220200960,3.7150,3.6651,39.06,3.5985,36.54,1.4029,0.0006,1749.69,Tesla T4 x2,Moc Scaling Law 10M (1 epoch)
+gpt_20m_scale_1ep,scaling_law,configs/gpt_20m.yaml,20552064,0873b30,3360,220200960,3.4561,3.4271,30.79,3.3647,28.92,1.3118,0.0006,2068.27,Tesla T4 x2,Moc Scaling Law 20M (1 epoch)
+gpt_27m_scale_1ep,scaling_law,configs/gpt_27m.yaml,27633024,0873b30,3360,220200960,3.3701,3.3550,28.64,3.2921,26.90,1.2835,0.0006,2884.90,Tesla T4 x2,Moc Scaling Law 27M (1 epoch)
+gpt_20m_main_2ep,main_pretrain,configs/gpt_20m.yaml,20552064,84c3c6e,6720,440401920,3.2601,3.2415,25.57,3.1789,24.02,1.2393,0.0006,4463.00,Tesla T4 x2,Ban chinh 2 epochs; C full-eval 7328fa3: val_loss=3.2013 val_ppl=24.56 test_bpc=1.2394
+abl_3m_baseline,ablation_3m,configs/gpt_3m.yaml,2917504,0873b30,1500,98304000,4.8838,4.8518,127.98,4.7876,120.02,1.8665,0.0006,303.00,Tesla T4 x2,Micro-ablation moc chuan: Pre-LN Tied Scaled
+abl_3m_postln,ablation_3m,configs/gpt_3m.yaml,2917504,0873b30,1500,98304000,5.0456,5.0358,153.82,4.9763,144.93,1.9400,0.0006,303.61,Tesla T4 x2,Micro-ablation Post-LayerNorm (+0.1887 test loss)
+abl_3m_untied,ablation_3m,configs/gpt_3m.yaml,5014656,0873b30,1500,98304000,4.7044,4.6926,109.14,4.6221,101.71,1.8020,0.0006,305.25,Tesla T4 x2,Micro-ablation Untied lm_head (+71.9% params)
+abl_3m_unscaled,ablation_3m,configs/gpt_3m.yaml,2917504,0873b30,1500,98304000,4.9113,4.8739,130.83,4.8126,123.05,1.8762,0.0006,303.57,Tesla T4 x2,Micro-ablation tat residual scaling 1/sqrt(2L)

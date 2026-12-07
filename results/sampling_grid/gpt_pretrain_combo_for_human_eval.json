@@ -1,0 +1,323 @@
+{
+  "cau_hinh": {
+    "model_type": "gpt",
+    "checkpoint": "d:\\MINI_GPT\\gpt_20m_ckpt_best.pt",
+    "tokenizer_path": "d:\\MINI_GPT\\tokenizer.json",
+    "prompts_path": "src\\eval\\eval_prompts.json",
+    "config_name": "combo_t0.8_p0.9",
+    "max_new_tokens": 128,
+    "temperature": 0.8,
+    "top_k": null,
+    "top_p": 0.9,
+    "seed": 42,
+    "use_cache": true,
+    "device": "cpu"
+  },
+  "text_metrics": {
+    "distinct_1": 0.2673,
+    "distinct_2": 0.6685,
+    "rep_4": 0.1119
+  },
+  "samples": [
+    {
+      "id": 1,
+      "category": "continuation",
+      "prompt": "Ngày xửa ngày xưa, ở một ngôi làng nhỏ ven sông có",
+      "generated_text": " người dân ở đây. Người ta cho rằng đây là một trong những ngôi làng cổ của người dân bản xứ và được ghi nhận ở vùng đất có người cư trú. Những người có tài liệu cho rằng đây là một ngôi làng cổ của người Assyria, người Assyria vẫn tiếp tục truyền bá nghề dệt lụa, và được biết đến ở một vùng đất xưa ở miền nam Lưỡng Hà.\n\nKhu vực đất này được gọi là \"lập rối\" (tiếng Anh: backing), được xây dựng từ thế kỷ thứ 7, và được các nhà Ai Cập học và nhà sử học Ả Rập sử dụng như một thành phố nổi"
+    },
+    {
+      "id": 2,
+      "category": "continuation",
+      "prompt": "Sáng hôm nay trời Hà Nội se lạnh, từng cơn gió mùa thu",
+      "generated_text": " to.\n\nNăm 1985, trong dịp Tết Nguyên Đán thứ 7 (năm thứ 2), một trận động đất lớn xảy ra trong Chiến dịch Điện Biên Phủ, với sự tham gia của Tổng thống Ngô Đình Diệm, Trung tướng Nguyễn Văn Thành và Trung tướng Võ Nguyên Giáp, người từng tham gia của Trung đoàn 88 Bộ binh.\n\nNăm 1987, sau khi trận động đất này xảy ra, Tiểu đoàn 36 Quân lực Việt Nam Cộng hòa đã tấn công thành phố Điện Biên Phủ (Vũng Tàu). Trong trận động đất này, Trung đoàn 59 Quân lực Việt Nam Cộng hòa đã đánh chiếm lại được Điện Biên Phủ, tiếp"
+    },
+    {
+      "id": 3,
+      "category": "continuation",
+      "prompt": "Trí tuệ nhân tạo đang thay đổi cách con người làm việc bằng cách",
+      "generated_text": " biến đổi vật chất ra khỏi các trạng thái của vật liệu, và một số lượng các vi khuẩn trong môi trường.\n\nCác nhà khoa học công nhận rằng vật liệu là vật liệu nhân tạo có tiềm năng. Chúng cũng đóng vai trò là công cụ để tạo ra sự sáng tạo về các chất hóa học từ vật liệu. Quá trình sản xuất này có thể bị ảnh hưởng bởi các vi sinh vật. Tuy nhiên, các nhà khoa học công nhận rằng vật liệu nhân tạo không thực sự có khả năng gây ra sự phát triển của các vi sinh vật khác.\n\nNăm 1997, nhà khoa học người Mỹ Bill Clinton đã"
+    },
+    {
+      "id": 4,
+      "category": "continuation",
+      "prompt": "Trong lịch sử dựng nước và giữ nước của dân tộc Việt Nam,",
+      "generated_text": " nên việc dựng nước đã chấm dứt. Trong giai đoạn này, nước Việt Nam đã thống nhất các tỉnh, thành, tỉnh, huyện, huyện, thị xã, thành phố, tỉnh, huyện, thị xã, thành phố, thị xã và thành phố trực thuộc trung ương, trong đó có 6 tỉnh, thành phố, thị xã, thành phố trực thuộc trung ương, thành phố trực thuộc trung ương, thành phố trực thuộc trung ương.\n\nCuối thế kỷ XIX, thời kì thuộc địa của Việt Nam Dân chủ Cộng hòa, nước Việt Nam chỉ còn có 2 tỉnh: An Giang và Bình Dương, thành phố trực thuộc trung"
+    },
+    {
+      "id": 5,
+      "category": "continuation",
+      "prompt": "Khi bước vào phòng thi, Nam hít một hơi thật sâu và",
+      "generated_text": " không nghe. Sau khi có thể tập huấn, người nào hát bài hát đã mời cô ấy tham gia thi vào một chương trình hát trong dịp đầu tiên, còn nhà sản xuất, cô ấy sẽ bắt đầu làm việc với các ca sĩ từ thiện và người hâm mộ. Và cuối cùng, họ sẽ phải thực hiện một tiết mục trong lễ khai mạc.\n\n\"Nếu người chơi bước vào phòng, họ sẽ phải đi tiếp một chuyến du lịch đến Nam Phi để chào mừng. \"Nếu người chơi trở về, họ sẽ phải đi tiếp\".\n\nVới việc chọn người chơi không bị cấm trên các chuyến du lịch của họ"
+    },
+    {
+      "id": 6,
+      "category": "continuation",
+      "prompt": "Bóng đá là môn thể thao vua bởi vì nó mang lại",
+      "generated_text": " những con đường rộng lớn hơn như vậy. Câu lạc bộ bóng đá Ý đã tổ chức Cúp bóng đá Ý với tư cách là một câu lạc bộ bóng đá có sức chứa 5.000 người.\n\nTừ năm 1984 đến năm 2002, đội bóng đã tham gia giải vô địch quốc gia Ý.\n\nCâu lạc bộ được thành lập vào năm 1923 tại Florence. Vào năm 1951, đội được sáp nhập với Genova, nhưng đã được đổi tên thành Genova Calcio sau năm 1954. Họ được chia thành hai giải đấu hàng đầu.\n\nMàu sắc\nMàu sắc của đội bóng là trắng, xanh dương và đỏ."
+    },
+    {
+      "id": 7,
+      "category": "continuation",
+      "prompt": "Sau nhiều giờ đi bộ trong rừng sâu, nhóm thám hiểm bất ngờ phát hiện",
+      "generated_text": " ra nhóm bạn là nhóm người sống sót. Khi họ phải đi bộ tới nơi họ đang cố gắng tìm hiểu về sự sống và tinh thần của họ. Họ được giao nhiệm vụ tìm hiểu về tình yêu của mình với một vị thần. Họ có thể là những người có khả năng. Họ đã cố gắng tìm hiểu về tình yêu của mình, và họ đã cùng nhau có thể đi bộ tới nơi họ gặp họ. Họ đã kết thúc cuộc đời của họ sau khi các nhà khoa học đã từ chối tên họ. Họ đã được quan tâm đến việc tìm thấy các điểm tương đồng về các mối quan hệ giữa họ và các nhóm"
+    },
+    {
+      "id": 8,
+      "category": "continuation",
+      "prompt": "Mỗi dịp Tết đến xuân về, gia đình tôi lại quây quần bên nhau để",
+      "generated_text": " đón khách. Mỗi dịp Tết, hai người mời.\n\n\"Lễ Tết lên xuân, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết, Tết"
+    },
+    {
+      "id": 9,
+      "category": "continuation",
+      "prompt": "Việc đọc sách mỗi ngày giúp mở rộng kiến thức và",
+      "generated_text": " ghi lại tất cả những người tham gia được ghi lại từ năm 1649 đến 1656. Các nhà viết tiểu sử của Đại học Oxford ghi lại rằng \"học sách có thể mang đến sự phát triển và phát triển đáng kể cho con người và sự sống. Trong khi đó, một nhà nghiên cứu đã ghi nhận rằng việc sử dụng các tác phẩm của họ trong một trường học vì sự hỗ trợ của các nghiên cứu của họ đối với sự sống và sự sống. Một nhà nghiên cứu của Đại học Oxford đã đưa ra giả thuyết rằng một số tác phẩm của bà đã được xuất bản tại London vào năm 1655, và"
+    },
+    {
+      "id": 10,
+      "category": "continuation",
+      "prompt": "Chiếc tàu hỏa từ từ rời sân ga, để lại phía sau",
+      "generated_text": " chiếc tàu hỏa từ tàu hỏa quay trở về. Nó bị hư hại nặng và hư hại nhẹ do các cuộc không kích vào các căn cứ chiến lược và chiếm đóng của đối phương.\n\nVào ngày 1 tháng 7, chiếc tàu khu trục đã bắn phá các căn cứ Nhật Bản để tiêu diệt các máy bay ném bom hạng nhẹ của Mỹ, nhưng không thể xác định được mục tiêu. Nó đã chịu đựng một đợt không kích xuống các căn cứ tàu sân bay, vốn bị hư hại nặng do trúng một quả mìn, khiến nó trở thành một tàu không vận Hoa Kỳ hoạt động. Sau khi hoàn tất việc sửa chữa, nó"
+    },
+    {
+      "id": 11,
+      "category": "qa",
+      "prompt": "Thủ đô của Việt Nam là thành phố nào?",
+      "generated_text": "\n\nTổng diện tích là 47.440 km², dân số năm 2022 là 17.279 người, mật độ dân số đạt 1.348 người/km². Tổng diện tích là 5,68 km².\n\nLịch sử\nTổng diện tích đất tự nhiên là 15.18 km², dân số vào tháng 3 năm 2019 là 13.233 người, mật độ dân số đạt 1.633 người/km².\n\nĐịa hình\nĐịa hình xã Đoài Long, nhiều núi, các dãy núi hiểm trở, đất trũng khá thuận lợi, có độ cao thấp.\n\n"
+    },
+    {
+      "id": 12,
+      "category": "qa",
+      "prompt": "Một năm có bao nhiêu tháng và bao nhiêu ngày?",
+      "generated_text": " Có thể là ngày thứ hai của tháng trước đó ở tuổi vị thành niên.\n\nTháng 1 năm nay, trường học trở thành trường trung học và trung học phổ thông.\n\nNgày 20 tháng 7 năm 2012, trường được đổi tên thành Đại học Harvard, đại học Harvard, Đại học Harvard, Đại học Harvard, Đại học Harvard, Đại học Harvard, Đại học Harvard, Đại học Harvard, Đại học Harvard, Đại học Harvard, Đại học Harvard, Đại học Harvard, Đại học Harvard, Đại học Harvard, Đại học Harvard, Đại học Princeton, Đại học Harvard, Đại học Harvard, Đại học Harvard, Đại học"
+    },
+    {
+      "id": 13,
+      "category": "qa",
+      "prompt": "Vì sao bầu trời ban ngày thường có màu xanh lam?",
+      "generated_text": " Khi vào mùa xuân, \"tháng 3\" đã thay đổi các màu vàng, vàng và xanh lá cây của chúng.\n\nMùa hè là mùa đông nóng nhất và lạnh nhất. Tại Việt Nam, mùa đông là mùa hè nóng nhất và mùa hè nóng nhất. Tại Trung Quốc, mùa hè nóng nhất, mùa hè nóng nhất là tháng 10, khi nhiệt độ trung bình là 9,4 °C, trung bình trong tháng 5, nhưng nhiệt độ trung bình hàng năm là 25,5 °C. Mùa hè nóng nhất, lượng mưa trung bình hàng năm là 7,7 mm, lượng mưa trung bình là 11,2"
+    },
+    {
+      "id": 14,
+      "category": "qa",
+      "prompt": "Nước sôi ở nhiệt độ bao nhiêu độ C trong điều kiện bình thường?",
+      "generated_text": "\n\nĐể giảm thiểu nhiệt độ lắng đọng của các chất làm tăng nhiệt độ nước sôi, vào những năm gần đây, các nhà khoa học đã có một loạt các thí nghiệm về sự lắng đọng của nước sôi.\n\nCác phương pháp để giảm nhiệt độ lắng đọng và lắng đọng nhiệt độ lắng đọng của nước sôi, ví dụ:\n\nNước sôi ở nhiệt độ nóng chảy và có thể lắng đọng các chất làm ấm nước sôi (ví dụ: nước lạnh không khí), hay nước nóng chảy (ví dụ: nước nóng) hoặc nước nóng (ví dụ: nước nóng chảy, nước nóng chảy)\nNước sôi thường"
+    },
+    {
+      "id": 15,
+      "category": "qa",
+      "prompt": "Kể tên ba món ăn truyền thống nổi tiếng của Việt Nam.",
+      "generated_text": ""
+    },
+    {
+      "id": 16,
+      "category": "qa",
+      "prompt": "Hệ Mặt Trời có bao nhiêu hành tinh? Kể tên ba hành tinh gần Mặt Trời nhất.",
+      "generated_text": "\n\nMặt Trời có một hoặc nhiều hành tinh có thể đã nhìn thấy từ Mặt Trời, khi đó chúng ta đang có quan sát gần Trái Đất. Một số hành tinh này không thể nhìn thấy được.\n\nTháng 3 năm 2019, hệ Mặt Trời đã xuất hiện một vệ tinh nhỏ có bán kính 6,7 m (7,4 ft), gần Trái Đất. Ngoài ra, những hành tinh có thể quay quanh Mặt Trời và các hành tinh này đã quay quanh Sao Hỏa.\n\nBonzoamedes\nNhững hành tinh này có khả năng quay quanh Mặt Trời, trong khi những hành tinh có quỹ đạo tương"
+    },
+    {
+      "id": 17,
+      "category": "qa",
+      "prompt": "Làm thế nào để giữ gìn sức khỏe tốt mỗi ngày?",
+      "generated_text": " Tôi đã có những bước đệm cho cuộc sống của mình, trong số đó có một câu chuyện, cho thấy sự hòa giải của một người phụ nữ sống chung với những người khác. Những người phụ nữ trẻ tuổi, những người phụ nữ có nhiều cơ hội điều tra và tổ chức từ thiện, trở thành một người có nhiều khả năng.\n\nVào ngày 18 tháng 5 năm 2015, Trung tâm Thương mại Thế giới được thành lập. Chương trình Cứu trợ Tài chính và Tài chính Châu Âu (USC) đã được phát triển để giúp đỡ các khoản nợ của họ và cho các tài sản trong cuộc sống của họ.\n"
+    },
+    {
+      "id": 18,
+      "category": "qa",
+      "prompt": "Sông nào dài nhất ở Việt Nam?",
+      "generated_text": "\nCây đâu hãy đi đâu?\nCây đâu?\nCây đâu hãy đi đâu?\nCây đâu?\n\nCác cây nào có thể được\nVề địa lý thì ngày nay người ta mới hiểu biết được những gì vẫn còn đúng.\n\nCây đâu đó?\nCây đâu đó?\nCây đâu đó?\nCây đâu đây?\n\nCây đâu đó?\nCây đâu?\nCây đâu?\nCây đâu đó?\nCây đâu đâu đó?\nCây đâu!\nCây đâu?\nCây đâu đâu?\nCây đâu?\nCây đâu đấy?\nCây đâu đâu?\nCây đâu?\nCây"
+    },
+    {
+      "id": 19,
+      "category": "qa",
+      "prompt": "Mùa đông ở miền Bắc Việt Nam thường có đặc điểm thời tiết gì?",
+      "generated_text": "\n\nCác tác phẩm tiêu biểu\nBài hát tiếng Việt có phần tiêu biểu như:\nLời ruốc (tiếng Anh: \"Paris By Night\")\nLời ruốc (tiếng Pháp: \"Paris By Night)\"\nBài hát tiếng Việt có phần tiêu biểu là \"Chăm bông\" (tiếng Anh: \"Paris By Night\")\nBài hát tiếng Việt\nBài hát tiếng Việt\nBài hát tiếng Việt\nBài hát tiếng Việt"
+    },
+    {
+      "id": 20,
+      "category": "qa",
+      "prompt": "Cây xanh có vai trò gì đối với môi trường sống của con người?",
+      "generated_text": "\n\nLoài này được đặt theo tên của John (1869-1910).\n\nĐặc điểm\nThân cây này có màu nâu vàng, nhưng được phát hiện vào năm 1882 bởi Carol B. (1873-1945), người đã phát hiện ra rằng nó có màu xám với màu nâu sáng, do đó nó có nhiều màu sắc khác nhau. Loài này không có bản tính bảo vệ."
+    },
+    {
+      "id": 21,
+      "category": "explanation",
+      "prompt": "Giải thích ngắn gọn khái niệm học máy (Machine Learning) là gì.",
+      "generated_text": " Một số thí nghiệm khác nhau đã được thực hiện trong các thí nghiệm trên máy tính. Năm 1984, Paul H. Wentz, B. P. Graves, A. C. Co., và Hans Frisch (1846–1920).\n\nMột số ứng dụng của máy tính\nMáy tính học máy tính"
+    },
+    {
+      "id": 22,
+      "category": "explanation",
+      "prompt": "Hiệu ứng nhà kính là gì và nó gây ra hậu quả gì?",
+      "generated_text": "\n(2) PRIM đã làm tăng sức mạnh của việc nghiên cứu những tác động cơ học này.\n(2) SETH - Mô hình cuối cùng của SETH được phát triển bởi một giám đốc, là \"người quản lý hệ thống và môi trường\"\n(2) SETH - Mô hình đầu tiên về nghiên cứu các tính chất được sử dụng trong các nhà máy vi tính và các mô hình.\n(2) SETH - Mô hình cuối cùng (được gọi là \"convention composition of Design\" là \"COM\"), mô hình đầu tiên về ứng dụng"
+    },
+    {
+      "id": 23,
+      "category": "explanation",
+      "prompt": "Giải thích sự khác nhau giữa phần cứng và phần mềm máy tính.",
+      "generated_text": " Trong khi đó, để giải thích \"sai sót\" trong quá trình điều chỉnh máy tính, khả năng điều chỉnh của người dùng là \"một bản sao của máy tính hoàn toàn mới của chúng ta\", và \"một lỗi khi tôi đang phát triển về phần cứng\" của nó.\n\nPhát triển\nTrong những năm gần đây, một số công ty đã cố gắng mở rộng công ty của mình như là một nhà phát triển phần mềm, nhưng sau đó đã nhận được một số lời khen ngợi từ những người sáng tạo và người giám sát, cho dù chỉ cần tới sự hỗ trợ của người tiêu dùng.\n\nTrước khi"
+    },
+    {
+      "id": 24,
+      "category": "explanation",
+      "prompt": "Tại sao chúng ta cần phải ngủ đủ giấc mỗi đêm?",
+      "generated_text": " Nếu để những gì đã ngủ có thể ngủ trong ngày thì sẽ có ít nhất hai tháng."
+    },
+    {
+      "id": 25,
+      "category": "explanation",
+      "prompt": "Lạm phát trong kinh tế có nghĩa là gì?",
+      "generated_text": "\nTrong kinh tế có sự tương quan trực tiếp với các tổ chức chính trị và các tổ chức lớn như Cộng đồng kinh tế châu Âu (WMO), Hiệp hội các nhà kinh tế châu Âu (WMO), Hiệp hội các nhà kinh tế châu Âu (WMO), Hiệp hội các nhà kinh tế châu Âu (WMO), Hiệp hội các nhà kinh tế châu Âu (WMO), Hiệp hội các nhà kinh tế châu Âu (WMO), Hiệp hội các nhà kinh tế châu Âu (WMO), Hiệp hội các nhà kinh tế châu Âu (WMO), Hiệp hội các nhà kinh tế châu Âu (WMO)"
+    },
+    {
+      "id": 26,
+      "category": "explanation",
+      "prompt": "Giải thích ngắn gọn quá trình quang hợp ở thực vật.",
+      "generated_text": "\n\nSinh thái học\nP. tigmae có thể được tìm thấy ở dạng bột ở dạng bột bắp và dạng bột bắp có thể được tìm thấy trong các môi trường khác nhau. Những biến thể của nó là từ bột bắp và bột bắp. Ở một số loài động vật có vú, P. tigmae là thành viên duy nhất của một số loài động vật có vú được tìm thấy trên thế giới.\n\nP. tigmae có thể được tìm thấy ở các vùng nước lạnh, chẳng hạn như trong nước nóng.\n\nP. tigmae được ghi nhận tại Vườn Quốc"
+    },
+    {
+      "id": 27,
+      "category": "explanation",
+      "prompt": "Internet hoạt động như thế nào một cách đơn giản nhất?",
+      "generated_text": "\nNgày nay, trong thực tế, không gian mạng của chúng ta chỉ có một chuỗi các nhà mạng hay các nhà mạng.\nNgày nay, nếu có một số mạng lưới mạng lưới mạng thông tin cũng như các mạng lưới mạng lưới mạng lưới mạng xã hội được sử dụng, nhiều mạng lưới mạng khác nhau sẽ được truyền tải thông qua mạng Internet.\n\nNăm 2010, kênh đã ra đời, một kênh mạng lưới mạng xã hội. Kênh này bao gồm tất cả các mạng xã hội, các mạng xã hội như Facebook và Internet, cung cấp các kênh mạng xã hội cho khách hàng thông qua mạng xã hội.\n\n"
+    },
+    {
+      "id": 28,
+      "category": "explanation",
+      "prompt": "Tại sao cần phải phân loại rác thải sinh hoạt?",
+      "generated_text": "\n\nNgoài ra, các hệ thống nước thải cần phải được thêm vào để xả thải, thải, thải thải và lưu trữ nhiên liệu.\n\nHệ thống đường bộ: Ngành nước thải có thể làm giảm lượng nước thải giảm đáng kể trong quá trình phát triển và sản xuất ra nước thải trong quá trình phát triển, sản lượng sinh hoạt giảm.\n\nMức nước thải (VTC)\nHệ thống đường bộ: Ngành nước thải có thể xả thải ra để tiêu diệt các loại rác thải trong đó có chất thải bị ô nhiễm.\n\nỞ Việt Nam, các nguồn nước thải trên thế giới có thể thải"
+    },
+    {
+      "id": 29,
+      "category": "explanation",
+      "prompt": "Thuật toán trong lập trình là gì? Cho một ví dụ đơn giản.",
+      "generated_text": " Đó là một hệ thống trong lập trình. Nếu lập trình thực tế thì nó có thể là một hệ thống. Một hệ thống mà sau đó gọi là hệ thống cơ học, và nó là một hệ thống con của hệ thống.\n\nThuyết thiết kế lập trình là một hệ thống lập trình. Ví dụ, trong đó hệ thống lập trình có thể là một hệ thống lập trình có thể được thiết kế theo yêu cầu của một hệ thống.\n\nThuật toán lập trình được phát triển bởi Franz Rennig vào năm 1772. Nó cũng được sử dụng trong kiến trúc vi mô và thiết kế của các nhà khoa học"
+    },
+    {
+      "id": 30,
+      "category": "explanation",
+      "prompt": "Giải thích ý nghĩa của câu tục ngữ: Có công mài sắt, có ngày nên kim.",
+      "generated_text": "\n\nNhạc cụ\nNhạc cụ được sử dụng trong các bộ phim truyền hình như:\nNhạc cụ làm bằng gỗ, giấy, tre, các loại gỗ.\nCác nhạc cụ làm bằng gỗ, gỗ, gỗ, giấy, tre,...\n\nCác nhạc cụ làm bằng gỗ, giấy và gỗ.\n\nCác nhạc cụ làm bằng gỗ có thể có một loại là các nhạc cụ có niên đại từ thời kỳ đồ đá trước đây.\n\nPhân loại\nCác nhạc cụ làm bằng gỗ, gỗ, tre, gỗ, gỗ, gỗ, giấy, gỗ, sắt, gỗ, tre, mộc.\n\nNhạc cụ"
+    },
+    {
+      "id": 31,
+      "category": "writing",
+      "prompt": "Viết một đoạn văn ngắn (3-4 câu) giới thiệu về quê hương của bạn.",
+      "generated_text": "\n\nBên cạnh đó, cô từng là một đứa trẻ có nhiều thành tích cao trong cả nước với một số vai diễn nổi tiếng như Cô gái xinh đẹp, Quán quân chung cuộc, Thanh xuân nông thôn, Nhân dân hoa sen, Kỳ ban quốc ca, Thanh xuân Hồ Chí Minh, Giấc mơ và mùa đông ở Việt Nam.\n\nSự nghiệp\nTừ năm 1995, Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh Minh"
+    },
+    {
+      "id": 32,
+      "category": "writing",
+      "prompt": "Viết một email ngắn xin phép giảng viên nghỉ học một buổi vì lý do sức khỏe.",
+      "generated_text": " Vào năm 2009, vào tháng 9 năm 2009, khi các trang web của các nhà biên tập và các trang web đã được tìm thấy, số lượng trang web của một trang web được cấp bằng sáng chế. Một số trang web khác đã được xuất bản trên trang web của họ, bao gồm cả trang web của một trang web tổng hợp hoặc trang web. Các trang web khác như MNET, TRB, BJP, SP, RB và các trang web của họ. Các trang web được sử dụng để truy cập các trang web mà không cần chú ý đến trang web của họ.\n\nVào tháng 6"
+    },
+    {
+      "id": 33,
+      "category": "writing",
+      "prompt": "Viết một lời chúc mừng sinh nhật ngắn gọn và ý nghĩa gửi bạn thân.",
+      "generated_text": "\n\nTại Việt Nam, khi còn trẻ, Đỗ Hiếu và Phương Nhi đang là thành viên trong đội tuyển thể thao của đội tuyển bóng đá nữ quốc gia Việt Nam, ông đã tham dự giải vô địch bóng đá nữ U-23 châu Á 2009 và được bầu làm Ủy viên dự khuyết Ủy ban Trung ương Đảng Cộng sản Việt Nam khóa III. Ông từng tham gia đội tuyển bóng đá nữ quốc gia Việt Nam và đã từng giữ các vị trí tiền đạo trong đội tuyển bóng đá nữ U-23 quốc gia Việt Nam.\n\nNăm 2005, Đỗ Hiếu tham dự giải vô địch bóng đá nữ U-23 châu Á 2007"
+    },
+    {
+      "id": 34,
+      "category": "writing",
+      "prompt": "Viết một đoạn văn ngắn mô tả một ngày cuối tuần lý tưởng.",
+      "generated_text": " Cuốn sách đã đưa cô lên án \"những kẻ nghiện rượu\", theo đó cô lên án \"những kẻ nghiện rượu\" và \"những kẻ nghiện rượu\".\n\nTại Lễ trao giải Oscar lần thứ 86, Harbed đảm nhận vai trò trợ lý của mình tại cuộc thi \"The Agents of Live\" và cho giải thưởng \"The Releas\" cho Video xuất sắc nhất năm 2009 của nữ diễn viên phụ xuất sắc nhất trong phim.\n\nSau khi nhận được sự hoan nghênh, Harbed đã được trao giải BAFTA cho nam diễn viên chính xuất sắc nhất năm 2009. Năm 2012, cô xuất hiện trong video"
+    },
+    {
+      "id": 35,
+      "category": "writing",
+      "prompt": "Viết 3 lời khuyên giúp sinh viên quản lý thời gian hiệu quả hơn.",
+      "generated_text": "\n\nTuyết điểm và bộ phim hoạt hình\nMột số phim hoạt hình như:\nChưa thật sự rằng các ngày trước khi bộ phim được phát sóng, chương trình phát sóng chính thức đã bị hoãn lại do sự kiện được hoãn lại vì những vấn đề trong quá khứ.\n\nTuyết điểm và bộ phim truyền hình\nTập 1: Các buổi phỏng vấn với các bộ phim hoạt hình dựa trên các nhân vật chính trong phim.\n\nTập 2: Một bộ phim hoạt hình dựa trên loạt phim hoạt hình có chủ đề \"Nội dung của phụ nữ\" cho bộ phim hoạt hình.\n\nTập 3:"
+    },
+    {
+      "id": 36,
+      "category": "writing",
+      "prompt": "Viết một đoạn quảng cáo ngắn giới thiệu một quán cà phê yên tĩnh.",
+      "generated_text": "\n\nNhững người đam mê âm nhạc của Jean-Pierre Marcel Foné\n\nNăm 1989, Jean-Pierre Marcel Foné, một nhà soạn nhạc, đã hoàn thành bài hát \"Payne\" trên sân khấu La Calais. Bài hát được sáng tác và đưa vào chương trình của mình. Bài hát được sáng tác bởi tác giả người Anh Simon McCloud và được sản xuất bởi nhà soạn nhạc người Pháp Le Read.\n\nNăm 1996, Jean-Pierre Marcel Foné đã phát hành bài hát này. Bài hát được chọn bởi 2 nhà sản xuất là Jean-Pierre Marcel Foné"
+    },
+    {
+      "id": 37,
+      "category": "writing",
+      "prompt": "Viết một tin nhắn ngắn rủ bạn cùng nhóm họp trực tuyến vào tối nay.",
+      "generated_text": "\n\nTuy nhiên, cô gái sau đó đã chia tay nhưng không có quyết định của cô gái.\n\nSự nghiệp\nKnestell đã xuất hiện trong một tập phim truyền hình ngắn từ năm 1997 đến năm 1999, một tập phim dài năm 1999.\n\nTừ năm 2000 đến năm 2007, cô đã tham gia nhiều tập phim như The Launch Suns."
+    },
+    {
+      "id": 38,
+      "category": "writing",
+      "prompt": "Viết một đoạn văn ngắn nói về lợi ích của việc tập thể dục buổi sáng.",
+      "generated_text": "\n\nPhương pháp tổng quát\nPhương pháp của phương pháp này được dùng để mô tả các hình thức cơ bản trong trường hợp của giao tiếp, và các phương pháp tổng quát như là kết quả của các phương pháp tương tác. Phương pháp này đã được chứng minh bởi các nhà triết học hiện đại.\n\nPhương pháp của phương pháp này là phương pháp tổng quát hóa mô hình và thực tế của phương pháp này. Phương pháp này được sử dụng trong các văn bản khác nhau. Phương pháp này dựa trên mô hình của phương pháp học máy tính để mô tả các tập hợp và các tập hợp, có thể được sử dụng"
+    },
+    {
+      "id": 39,
+      "category": "writing",
+      "prompt": "Viết một lời cảm ơn ngắn gửi tới người đã giúp đỡ bạn trong công việc.",
+      "generated_text": "\n\n\"Tôi cảm thấy rằng tôi nghĩ tôi có thể tự hào về mình\" và \"Chúng tôi đã nói\" chính mình là một người bạn đồng hành trong một căn hộ trên đường phố. Anh ta nói rằng anh ta muốn tự hào về \"trong một cuộc đời tôi, tôi nói với tôi rằng tôi muốn tự hào về việc đó.\" \"Tôi nói \"Tôi đã biết những gì tôi nghĩ là một điều gì đó thật sự\".\n\n\"Chúng tôi có thể tự hào về việc làm, và tôi không muốn tự hào về việc làm, tôi sẽ nói lời đó. Tôi tin rằng nó tôi đã làm, nhưng tôi"
+    },
+    {
+      "id": 40,
+      "category": "writing",
+      "prompt": "Viết 3 gạch đầu dòng tóm tắt những việc cần chuẩn bị trước khi đi du lịch.",
+      "generated_text": "\n\nMáy móc có thể sử dụng máy móc để có thể phát minh ra máy móc có thể dùng để thay thế các máy móc và máy móc trong máy móc. Máy móc có thể sử dụng một máy móc có thể làm máy móc như là máy móc hoặc các máy móc có thể được chế tạo như máy móc. Máy móc có thể phát minh ra một máy móc hay một máy móc có thể dùng để bán một máy móc hay máy móc cho mục đích giao tiếp. Máy móc có thể được cấp bằng sáng chế để phân biệt nó với máy móc mà không cần thiết để đánh giá các máy móc. Máy móc có thể sử"
+    },
+    {
+      "id": 41,
+      "category": "summarization_reasoning",
+      "prompt": "Tóm tắt câu sau thành một ý chính: Mặc dù trời mưa rất to và đường ngập nặng, các bạn sinh viên tình nguyện vẫn có mặt từ sớm để hỗ trợ thí sinh dự thi.",
+      "generated_text": "\n\nTiến sĩ Peter \"Gail\" Holmes (Katarzsche), người đã tham gia chuyến du lịch và tìm kiếm tài năng của mình từ những nơi khác nhau.\n\nNăm 2007, Holmes trở lại trường làm việc tại Worcester và tìm kiếm tài năng cá nhân của mình cho chương trình America's Next Top Model. Năm 2009, Holmes tham gia chuyến du lịch đầu tiên của mình, đánh bại được câu lạc bộ Hoa Kỳ StarS (Rulio), được chia sẻ trên truyền hình.\n\nNăm 2011, Holmes xuất hiện trong một chương trình truyền hình dài tập đặc biệt cho Disney, bao gồm"
+    },
+    {
+      "id": 42,
+      "category": "summarization_reasoning",
+      "prompt": "Viết lại câu sau cho lịch sự hơn: Gửi tài liệu cho tôi ngay lập tức.",
+      "generated_text": " Tôi nghĩ rằng tất cả mọi người trong nhóm có thể điều khiển bạn nếu bạn đang trên đường đi. Và tôi nghĩ rằng tất cả mọi người đều có thể điều khiển họ, họ sẽ đi vào trong nhóm. Tôi biết rằng tôi sẽ đưa họ đến \"không có gì\"."
+    },
+    {
+      "id": 43,
+      "category": "summarization_reasoning",
+      "prompt": "Nếu hôm nay là thứ Tư thì ngày kia là thứ mấy?",
+      "generated_text": "\n\nTrợ lý tên\nGọi tên được đặt cho một chữ cái riêng, với tên gọi \"Standests\" (thầy khó) và \"Standests\" (thầy khó). Có thể thấy tên gọi \"Standests\" (tạm dịch: \"Standests\") không được dùng cho đến khi danh sách của các thành viên không được chấp nhận.\n\nRiêng tên gọi \"Standests\" có nghĩa là \"Standests\", mà ban đầu được sử dụng cho các bản ghi của các nhân vật trong các bản ghi của cuốn sách. Trong phần lớn"
+    },
+    {
+      "id": 44,
+      "category": "summarization_reasoning",
+      "prompt": "Lan có 5 quả táo, Lan cho Minh 2 quả và mua thêm 3 quả nữa. Hỏi Lan có tất cả bao nhiêu quả táo?",
+      "generated_text": "\nBỗng đỏ\nCáo buộc cải thiện thành công\nBài hát được sáng tác bởi nhạc sĩ Mai Anh.\n\nBài hát được viết bởi nhạc sĩ Lê Quốc Hưng, được sáng tác bởi nhạc sĩ Lê Quốc Hưng."
+    },
+    {
+      "id": 45,
+      "category": "summarization_reasoning",
+      "prompt": "Tìm từ trái nghĩa với các từ sau: nhanh nhẹn, rộng lớn, chăm chỉ.",
+      "generated_text": "\n\nVới các từ không có từ, học sinh đã trở thành những con vật có thể nhìn thấy bằng mắt thường, nhìn thấy bằng mắt thường. Mỗi khi chúng đi dạo, chúng có thể nhìn thấy những con vật không có nhiều trí tuệ, và không có khả năng nhìn thấy. Nếu có một loại vật có thể nhìn thấy, chúng có thể nhìn thấy được bằng mắt thường. Nếu chúng đi dạo, chúng ta có thể nhìn thấy chúng không được nhìn thấy bằng mắt thường.\n\nT\nCác từ được sử dụng để chỉ một lượng lớn các kỹ năng nhìn thấy bằng mắt thường được sử dụng để tạo ra các"
+    },
+    {
+      "id": 46,
+      "category": "summarization_reasoning",
+      "prompt": "Sắp xếp các bước sau theo thứ tự hợp lý để pha trà: rót nước sôi, tráng ấm, cho trà vào ấm, thưởng thức.",
+      "generated_text": "\nTrồng trà là vật liệu có giá trị và kỹ thuật khi cần thiết để đi vào đất, sau đó được bán cho người mang về với giá trị nghệ thuật cao.\nTrồng trà là vật liệu dùng để làm bánh, dùng để làm bánh, làm bánh và máy nướng.\nTrồng trà là vật liệu phụ gia cho các loại bánh, bánh.\nTrồng trà là vật liệu phụ gia chế biến từ bánh mì.\nTrồng trà là vật liệu chính cho đồ ăn, nhưng nó có thể được chuyển đổi thành bột gạo và các loại thuốc khác.\nTrồng trà là vật liệu chính cho các"
+    },
+    {
+      "id": 47,
+      "category": "summarization_reasoning",
+      "prompt": "Phân loại các con vật sau thành hai nhóm (động vật có vú và chim): chó, đại bàng, mèo, chim sẻ.",
+      "generated_text": ""
+    },
+    {
+      "id": 48,
+      "category": "summarization_reasoning",
+      "prompt": "Cho câu: Hôm nay tôi đi học rất muộn vì xe bị hỏng. Nguyên nhân khiến tôi đi học muộn là gì?",
+      "generated_text": " Tôi luôn nói không thể cho tôi biết gì tôi đang làm. Và tôi không nghĩ anh ấy là người yêu của tôi mà là thứ gì. Tôi nghĩ anh ấy đã đi học. Tôi nghĩ anh ấy là người yêu của tôi. Tôi cũng nghĩ anh ấy không muốn đi học. Tôi nghĩ anh ấy sẽ chơi giỏi nhiều hơn. Tôi không biết nhiều điều đó.\"\n\nTiếp nhận\nDeath nhận được những đánh giá tích cực từ các nhà phê bình. Album đạt đến 100% đánh giá trái chiều từ các nhà phê bình, trong đó có cả ca khúc \"It's Me\", \"Forever\" và \"Fire"
+    },
+    {
+      "id": 49,
+      "category": "summarization_reasoning",
+      "prompt": "Dịch câu tiếng Anh đơn giản sau sang tiếng Việt: Learning a new language takes time and practice.",
+      "generated_text": "\nGeschichteit: The back-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out-out"
+    },
+    {
+      "id": 50,
+      "category": "summarization_reasoning",
+      "prompt": "Đặt một câu tiếng Việt có chứa từ 'kiên trì'.",
+      "generated_text": "\n\nTrong cuốn sách năm 2008 của mình, \"Những gì bạn chưa biết có thể hiểu được là rất quan trọng đối với tôi, là: “Tôi đã thấy bạn đã được làm, nhưng bạn sẽ là người đã biết làm, bạn sẽ có thêm một cái gì đó!” Bài báo năm 2012 của tạp chí The New York Times đã khen ngợi \"các giá trị của cuốn sách, và các khía cạnh khác của cuốn sách này.\n\nHình tượng\nMột số bộ phim được quay ở một số khu vực lân cận như Chinoau, Shlone và Footing, đều được đạo diễn bởi Michael Mc"
+    }
+  ]
+}
