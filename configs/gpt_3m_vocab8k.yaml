@@ -1,0 +1,13 @@
+# Cấu hình Mini-GPT ~3M cho thí nghiệm Ablation Vocab 8k (Tuần 4 - Thành viên A)
+model_name: gpt-3m-vocab8k
+scaling_point: 3M-ablation-8k
+is_main_model: false
+description: Cấu hình GPT-XS (cố định backbone 4x4x128) với vocab_size=8192 để so sánh BPC với gpt_3m.yaml (vocab_size=16384).
+
+vocab_size: 8192
+block_size: 256
+n_layer: 4
+n_head: 4
+n_embd: 128
+dropout: 0.1
+bias: false
