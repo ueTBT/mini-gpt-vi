@@ -614,3 +614,72 @@ def test_load_gpt_from_checkpoint_for_sft(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match="Không tìm thấy checkpoint"):
         load_gpt_from_checkpoint(checkpoint_path=tmp_path / "missing.pt")
 
+
+def test_repetition_penalty_in_generate_and_probs() -> None:
+    """Kiểm chứng CTRL repetition_penalty trên _apply_repetition_penalty, probs và generate."""
+    # 1. Công thức CTRL trực tiếp với logit dương/âm và token chưa xuất hiện
+    logits = torch.tensor([[2.0, -2.0, 3.5]], dtype=torch.float32)
+    seen = torch.tensor([[0, 1, 0]], dtype=torch.long)
+    unchanged = GPT._apply_repetition_penalty(logits, seen, repetition_penalty=1.0)
+    assert torch.equal(unchanged, logits)
+
+    penalized = GPT._apply_repetition_penalty(logits, seen, repetition_penalty=2.0)
+    assert math.isclose(float(penalized[0, 0]), 1.0, abs_tol=1e-6)
+    assert math.isclose(float(penalized[0, 1]), -4.0, abs_tol=1e-6)
+    assert math.isclose(float(penalized[0, 2]), 3.5, abs_tol=1e-6)
+
+    # 2. Thiết lập mô hình nhỏ tất định trên CPU
+    torch.manual_seed(42)
+    config = _make_tiny_config(vocab_size=32, block_size=10, dropout=0.0)
+    model = GPT(config)
+    model.eval()
+    prompt = torch.randint(0, config.vocab_size, (2, 5))
+
+    # repetition_penalty=1.0 khớp tuyệt đối hành vi mặc định
+    assert torch.equal(
+        model.generate(prompt, max_new_tokens=6, temperature=0.0),
+        model.generate(prompt, max_new_tokens=6, temperature=0.0, repetition_penalty=1.0),
+    )
+    p_def, i_def = model.predict_next_token_probs(prompt, temperature=0.8, top_n=8)
+    p_one, i_one = model.predict_next_token_probs(
+        prompt, temperature=0.8, top_n=8, repetition_penalty=1.0
+    )
+    assert torch.allclose(p_def, p_one, atol=1e-6)
+    assert torch.equal(i_def, i_one)
+
+    # 3. repetition_penalty > 1.0 làm giảm tổng khối lượng xác suất trên tập token đã xuất hiện
+    single_prompt = prompt[:1]
+    base_probs, base_ids = model.predict_next_token_probs(
+        single_prompt, temperature=1.0, top_n=config.vocab_size
+    )
+    pen_probs, pen_ids = model.predict_next_token_probs(
+        single_prompt, temperature=1.0, top_n=config.vocab_size, repetition_penalty=1.5
+    )
+    seen_set = set(single_prompt[0].tolist())
+    base_map = {int(tid): float(pr) for tid, pr in zip(base_ids[0].tolist(), base_probs[0].tolist())}
+    pen_map = {int(tid): float(pr) for tid, pr in zip(pen_ids[0].tolist(), pen_probs[0].tolist())}
+    base_seen_mass = sum(base_map[tok_id] for tok_id in seen_set)
+    pen_seen_mass = sum(pen_map[tok_id] for tok_id in seen_set)
+    assert pen_seen_mass < base_seen_mass
+
+    # 4. Tương đương KV-Cache khi bật repetition_penalty cả trong lẫn ngoài block_size
+    out_cached = model.generate(
+        prompt, max_new_tokens=8, temperature=0.0, use_cache=True, repetition_penalty=1.25
+    )
+    out_nocache = model.generate(
+        prompt, max_new_tokens=8, temperature=0.0, use_cache=False, repetition_penalty=1.25
+    )
+    assert torch.equal(out_cached, out_nocache)
+
+    _, top1_rp = model.predict_next_token_probs(
+        prompt, temperature=0.0, top_n=1, repetition_penalty=1.25
+    )
+    assert torch.equal(out_cached[:, prompt.size(1)], top1_rp[:, 0])
+
+    # 5. Tham số không hợp lệ phải ném ValueError
+    with pytest.raises(ValueError, match="repetition_penalty"):
+        model.generate(prompt, max_new_tokens=1, repetition_penalty=0.0)
+    with pytest.raises(ValueError, match="repetition_penalty"):
+        model.predict_next_token_probs(prompt, repetition_penalty=float("nan"))
+
+

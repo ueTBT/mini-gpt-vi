@@ -48,6 +48,7 @@ from src.train.sample_grid import (
     DEFAULT_ATTENTION_SENTENCES,
     DEFAULT_PROMPTS_PATH,
     cut_at_eos_token,
+    decode_token_labels,
     extract_attention_maps,
     load_prompts,
     resolve_eos_token_id,
@@ -514,6 +515,57 @@ class DemoEngine:
             return format_sft_prompt(cleaned)
         return cleaned
 
+    def inspect_prompt_tokens(
+        self,
+        prompt: str,
+        apply_sft_template: bool = True,
+        max_preview_tokens: int = 32,
+    ) -> str:
+        """Phân tích trực quan số lượng token BPE, từng mảnh subword và khuôn SFT."""
+        cleaned = prompt.strip()
+        if not cleaned:
+            return (
+                "**BPE Token Inspector:** Chưa có văn bản đầu vào. "
+                "Hãy nhập câu tiếng Việt hoặc chọn từ danh sách 50 prompt."
+            )
+
+        raw_ids = [int(tid) for tid in self.tokenizer.encode(cleaned).ids]
+        if not raw_ids:
+            return "**BPE Token Inspector:** Chuỗi chưa tách được token BPE nào."
+
+        block_size = int(self.pretrain_model.config.block_size)
+        preview_pieces = decode_token_labels(self.tokenizer, raw_ids[:max_preview_tokens])
+        formatted_pieces = " | ".join(
+            f"`{piece.replace('`', chr(39))}`" for piece in preview_pieces
+        )
+        remaining = len(raw_ids) - max_preview_tokens
+        if remaining > 0:
+            formatted_pieces += f" … *(+{remaining} token)*"
+        trunc_warn = (
+            f" *(cảnh báo: vượt `block_size={block_size}`, sẽ cắt ngữ cảnh về cuối)*"
+            if len(raw_ids) > block_size
+            else ""
+        )
+        line_tokens = (
+            f"**BPE Token Inspector:** `{len(raw_ids)} / {block_size}` token{trunc_warn} "
+            f"→ {formatted_pieces}"
+        )
+
+        if apply_sft_template:
+            sft_formatted = self._prepare_prompt_text(cleaned, "sft", True)
+            sft_ids = [int(tid) for tid in self.tokenizer.encode(sft_formatted).ids]
+            sft_preview = sft_formatted.replace("\n", "↵")
+            if len(sft_preview) > 110:
+                sft_preview = f"{sft_preview[:107]}..."
+            sft_preview = sft_preview.replace("`", "'")
+            line_sft = f"**Khuôn SFT (`{len(sft_ids)}` token):** `{sft_preview}`"
+        else:
+            line_sft = (
+                "**Khuôn SFT:** Đang tắt "
+                "*(mô hình Sau SFT nhận nguyên văn prompt gốc)*"
+            )
+        return f"{line_tokens}\n\n{line_sft}"
+
     def generate_single(
         self,
         model_kind: str,
@@ -524,6 +576,7 @@ class DemoEngine:
         top_p: float = 0.9,
         seed: int = 42,
         apply_sft_template: bool = True,
+        repetition_penalty: float = 1.0,
     ) -> GenerationResult:
         """Sinh tiếp văn bản cho một mô hình và trả kèm tốc độ, Distinct-n, Rep-4."""
         model, label = self._select_model(model_kind)
@@ -556,6 +609,7 @@ class DemoEngine:
         temp = float(temperature)
         resolved_k = int(top_k) if top_k is not None and int(top_k) > 0 else None
         resolved_p = None if temp <= 0.0 else float(top_p)
+        rep_pen = float(repetition_penalty)
 
         _set_seed(int(seed))
         idx = torch.tensor([prompt_ids], dtype=torch.long, device=self.device)
@@ -568,6 +622,7 @@ class DemoEngine:
             top_p=resolved_p,
             eos_token_id=self.eos_token_id,
             use_cache=True,
+            repetition_penalty=rep_pen,
         )
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
@@ -583,9 +638,10 @@ class DemoEngine:
         num_tokens = len(clean_new_ids)
         tok_per_sec = float(num_tokens / elapsed_sec) if num_tokens > 0 else 0.0
         eos_tag = "Đã dừng tại <|endoftext|>" if stopped_by_eos else f"Đủ {num_tokens} tokens"
+        rp_tag = "" if math.isclose(rep_pen, 1.0, abs_tol=1e-6) else f" | RP: {rep_pen:.2f}"
         status_msg = (
             f"Tốc độ: {tok_per_sec:.1f} tok/s ({elapsed_sec * 1000:.0f} ms) | "
-            f"{eos_tag} | Distinct-1: {metrics['distinct_1']:.4f} | "
+            f"{eos_tag}{rp_tag} | Distinct-1: {metrics['distinct_1']:.4f} | "
             f"Distinct-2: {metrics['distinct_2']:.4f} | Rep-4: {metrics['rep_4']:.4f}"
         )
         return GenerationResult(
@@ -613,6 +669,7 @@ class DemoEngine:
         top_p: float = 0.9,
         seed: int = 42,
         apply_sft_template: bool = True,
+        repetition_penalty: float = 1.0,
     ) -> tuple[GenerationResult | None, GenerationResult | None]:
         """Thực thi sinh văn bản cho chế độ Trước SFT, Sau SFT hoặc So sánh song song."""
         if not prompt.strip():
@@ -631,6 +688,7 @@ class DemoEngine:
                 top_p=top_p,
                 seed=seed,
                 apply_sft_template=False,
+                repetition_penalty=repetition_penalty,
             )
             if run_pre
             else None
@@ -645,6 +703,7 @@ class DemoEngine:
                 top_p=top_p,
                 seed=seed,
                 apply_sft_template=apply_sft_template,
+                repetition_penalty=repetition_penalty,
             )
             if run_sft
             else None
@@ -657,9 +716,10 @@ class DemoEngine:
         prompt: str,
         temperature: float = 0.8,
         top_k: int | None = 0,
-        top_p: float = 0.9,
+        top_p: float = 1.0,
         top_n: int = 10,
         apply_sft_template: bool = False,
+        repetition_penalty: float = 1.0,
     ) -> NextTokenResult:
         """Tính phân phối Top-N token kế tiếp và vẽ biểu đồ xác suất ngang."""
         model, _ = self._select_model(model_kind)
@@ -678,6 +738,7 @@ class DemoEngine:
         temp = float(temperature)
         resolved_k = int(top_k) if top_k is not None and int(top_k) > 0 else None
         resolved_p = None if temp <= 0.0 else float(top_p)
+        rep_pen = float(repetition_penalty)
         requested_n = max(1, min(int(top_n), model.config.vocab_size))
 
         idx = torch.tensor([prompt_ids], dtype=torch.long, device=self.device)
@@ -687,6 +748,7 @@ class DemoEngine:
             top_k=resolved_k,
             top_p=resolved_p,
             top_n=requested_n,
+            repetition_penalty=rep_pen,
         )
         top_probs = top_probs_t[0].detach().cpu().tolist()
         top_ids = top_ids_t[0].detach().cpu().tolist()
@@ -730,10 +792,11 @@ class DemoEngine:
         axis.invert_yaxis()
         axis.set_yticks(y_pos, labels, fontsize=9.5)
         axis.set_xlabel("Xác suất Softmax (%)", fontsize=10, color=PALETTE["ink"])
+        rp_desc = "" if math.isclose(rep_pen, 1.0, abs_tol=1e-6) else f", rp={rep_pen:.2f}"
         sampling_desc = (
-            "Greedy, T=0.0"
+            f"Greedy, T=0.0{rp_desc}"
             if temp <= 0.0
-            else f"T={temp:.2f}, k={resolved_k or 'tắt'}, p={resolved_p:.2f}"
+            else f"T={temp:.2f}, k={resolved_k or 'tắt'}, p={resolved_p:.2f}{rp_desc}"
         )
         short_model = "Sau SFT" if norm_kind == "sft" else "Pre-train 20M"
         axis.set_title(
@@ -760,7 +823,7 @@ class DemoEngine:
             )
         fig.tight_layout()
 
-        # Tính tổng khối lượng xác suất Top-N và gợi ý nối token Top-1
+        # Tính tổng khối lượng xác suất Top-N, giải thích đuôi 0.00% và gợi ý nối Top-1
         top1_id = int(top_ids[0])
         top1_tok = rows[0][1]
         top1_prob = probs_pct[0]
@@ -776,15 +839,39 @@ class DemoEngine:
             next_prompt = prompt.strip()
             eos_note = " — Top-1 là token kết thúc `<|endoftext|>`"
         else:
+            keep_sft_tokens = apply_sft_template and norm_kind == "sft"
             next_prompt = self.tokenizer.decode(
-                [*prompt_ids, top1_id], skip_special_tokens=True
+                [*prompt_ids, top1_id], skip_special_tokens=not keep_sft_tokens
             )
             eos_note = ""
+
+        zero_tail_count = sum(1 for prob_v in top_probs if float(prob_v) <= 1e-12)
+        tail_note = ""
+        if zero_tail_count > 0:
+            if temp <= 0.0:
+                tail_note = (
+                    f"\n\n> **Giải thích:** Chế độ **Greedy (`T=0.0`)** dồn 100% xác suất vào "
+                    f"token Top-1 nên `{zero_tail_count}` hạng còn lại có xác suất `0.00%`. "
+                    f"Bấm **Softmax gốc (T=0.8, p=1.0)** để quan sát phân phối đầy đủ."
+                )
+            elif resolved_k is not None or (resolved_p is not None and resolved_p < 1.0):
+                active_filters: list[str] = []
+                if resolved_k is not None:
+                    active_filters.append(f"`Top-k={resolved_k}`")
+                if resolved_p is not None and resolved_p < 1.0:
+                    active_filters.append(f"`Top-p={resolved_p:.2f}`")
+                filter_desc = " + ".join(active_filters)
+                tail_note = (
+                    f"\n\n> **Giải thích:** Bộ lọc {filter_desc} đã cắt `{zero_tail_count}` ứng viên đuôi "
+                    f"khỏi tập lấy mẫu nên các hạng đó hiển thị `0.00%`. Hãy đặt `Top-p = 1.0`, "
+                    f"`Top-k = 0` hoặc bấm **Softmax gốc (T=0.8, p=1.0)** để xem phân phối chưa lọc."
+                )
 
         summary_md = (
             f"**Ngữ cảnh hiện tại:** `{used_len}` token{trunc_note} | "
             f"**Token Top-1:** `{top1_tok}` (`{top1_prob:.2f}%`){eos_note} | "
             f"**Tổng xác suất Top-{requested_n}:** `{sum_top_n:.2f}%`"
+            f"{tail_note}"
         )
         return NextTokenResult(
             figure=fig,
@@ -955,13 +1042,25 @@ def _describe_head_behavior(stats: dict[str, float]) -> str:
     return "Phân phối chú ý hỗn hợp giữa ngữ cảnh gần và cấu trúc câu."
 
 
-def _apply_preset_config(preset_name: str) -> tuple[float, int, float]:
-    """Áp dụng 3 cấu hình sampling chuẩn từ lưới Tuần 5."""
-    if preset_name == "greedy":
-        return 0.0, 0, 1.0
-    if preset_name == "diverse":
-        return 1.0, 0, 0.95
-    return 0.8, 0, 0.9
+def _apply_preset_config(preset_name: str) -> tuple[float, int, float, float]:
+    """Áp dụng 4 cấu hình sampling chuẩn cho Tab 1 (T, Top-k, Top-p, Repetition Penalty)."""
+    presets: dict[str, tuple[float, int, float, float]] = {
+        "greedy": (0.0, 0, 1.0, 1.0),
+        "diverse": (1.0, 0, 0.95, 1.0),
+        "anti_repeat": (0.8, 0, 0.9, 1.15),
+        "balanced": (0.8, 0, 0.9, 1.0),
+    }
+    return presets.get(preset_name, presets["balanced"])
+
+
+def _apply_prob_preset_config(preset_name: str) -> tuple[float, int, float, float]:
+    """Áp dụng 3 cấu hình phân phối nhanh cho Tab 2 (T, Top-k, Top-p, Repetition Penalty)."""
+    presets: dict[str, tuple[float, int, float, float]] = {
+        "softmax_raw": (0.8, 0, 1.0, 1.0),
+        "nucleus": (0.8, 0, 0.9, 1.0),
+        "greedy": (0.0, 0, 1.0, 1.0),
+    }
+    return presets.get(preset_name, presets["softmax_raw"])
 
 
 CUSTOM_CSS = """
@@ -1016,6 +1115,20 @@ CUSTOM_CSS = """
     font-size: 0.84rem;
     color: #334155;
     padding-top: 6px;
+}
+.mgpt-token-inspector {
+    background: #F1F5F9;
+    border: 1px solid #CBD5E1;
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin: 4px 0 8px 0;
+    font-size: 0.83rem;
+    color: #1E293B;
+    word-break: break-word;
+    overflow-wrap: anywhere;
+}
+.gradio-slider [data-testid="block-info"] {
+    word-break: keep-all;
 }
 """
 
@@ -1088,6 +1201,12 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                             label="Đoạn văn bản mở đầu (Prompt tiếng Việt)",
                             placeholder="Nhập câu mở đầu hoặc câu hỏi tiếng Việt...",
                         )
+                        prompt_inspector_md = gr.Markdown(
+                            value=engine.inspect_prompt_tokens(
+                                default_prompt, apply_sft_template=True
+                            ),
+                            elem_classes=["mgpt-token-inspector"],
+                        )
                         compare_mode = gr.Radio(
                             choices=[MODE_PRETRAIN, MODE_SFT, MODE_BOTH],
                             value=MODE_BOTH,
@@ -1099,18 +1218,31 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                             preset_balanced_btn = gr.Button(
                                 "Cân bằng (T=0.8, p=0.9)", size="sm"
                             )
+                            preset_anti_repeat_btn = gr.Button(
+                                "Chống lặp (rp=1.15)", size="sm"
+                            )
+                        with gr.Row():
                             preset_greedy_btn = gr.Button("Greedy (T=0.0)", size="sm")
                             preset_diverse_btn = gr.Button(
                                 "Đa dạng (T=1.0, p=0.95)", size="sm"
                             )
-                        temp_slider = gr.Slider(
-                            minimum=0.0,
-                            maximum=1.5,
-                            step=0.05,
-                            value=0.8,
-                            min_width=110,
-                            label="Temperature (0.0 = Greedy tất định)",
-                        )
+                        with gr.Row():
+                            temp_slider = gr.Slider(
+                                minimum=0.0,
+                                maximum=1.5,
+                                step=0.05,
+                                value=0.8,
+                                min_width=110,
+                                label="Temperature (0.0: Greedy)",
+                            )
+                            rep_penalty_slider = gr.Slider(
+                                minimum=1.0,
+                                maximum=1.5,
+                                step=0.05,
+                                value=1.0,
+                                min_width=110,
+                                label="Repetition Penalty (1.0: tắt)",
+                            )
                         with gr.Row():
                             topk_slider = gr.Slider(
                                 minimum=0,
@@ -1118,7 +1250,7 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                                 step=5,
                                 value=0,
                                 min_width=110,
-                                label="Top-k (0 = tắt)",
+                                label="Top-k (0: tắt)",
                             )
                             topp_slider = gr.Slider(
                                 minimum=0.1,
@@ -1135,7 +1267,7 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                                 step=4,
                                 value=80,
                                 min_width=110,
-                                label="Số token tối đa (Max New Tokens)",
+                                label="Max New Tokens",
                             )
                             seed_input = gr.Number(
                                 value=42,
@@ -1147,9 +1279,16 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                             value=True,
                             label="Bọc prompt theo khuôn <|user|>...<|assistant|> cho mô hình Sau SFT",
                         )
-                        generate_btn = gr.Button(
-                            "Sinh văn bản", variant="primary", size="lg"
-                        )
+                        with gr.Row():
+                            generate_btn = gr.Button(
+                                "Sinh văn bản", variant="primary", size="lg", scale=3
+                            )
+                            random_seed_btn = gr.Button(
+                                "Đổi seed ngẫu nhiên",
+                                variant="secondary",
+                                size="lg",
+                                scale=2,
+                            )
 
                 with gr.Row():
                     with gr.Column(elem_classes=["mgpt-col-pretrain"]):
@@ -1190,12 +1329,24 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
             with gr.Tab("2. Xác suất Token Tiếp theo", id="tab_probs"):
                 with gr.Row():
                     with gr.Column(scale=5):
+                        prob_prompt_dropdown = gr.Dropdown(
+                            choices=prompt_choices,
+                            value=prompt_choices[0] if prompt_choices else None,
+                            label="Chọn nhanh từ 50 prompt đánh giá chuẩn (eval_prompts.json)",
+                            allow_custom_value=False,
+                        )
                         prob_prompt_box = gr.Textbox(
                             value=default_prompt,
                             lines=3,
                             max_lines=6,
                             label="Chuỗi ngữ cảnh đầu vào",
                             placeholder="Nhập đoạn văn bản tiếng Việt để xem xác suất token kế tiếp...",
+                        )
+                        prob_inspector_md = gr.Markdown(
+                            value=engine.inspect_prompt_tokens(
+                                default_prompt, apply_sft_template=False
+                            ),
+                            elem_classes=["mgpt-token-inspector"],
                         )
                         prob_model_radio = gr.Radio(
                             choices=[MODE_PRETRAIN, MODE_SFT],
@@ -1207,6 +1358,17 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                             label="Bọc khuôn SFT (<|user|>/<|assistant|>)",
                         )
                     with gr.Column(scale=5):
+                        gr.Markdown("**Thiết lập phân phối xác suất**")
+                        with gr.Row():
+                            prob_preset_raw_btn = gr.Button(
+                                "Softmax gốc (T=0.8, p=1.0)", size="sm"
+                            )
+                            prob_preset_nucleus_btn = gr.Button(
+                                "Lọc Nucleus (T=0.8, p=0.9)", size="sm"
+                            )
+                            prob_preset_greedy_btn = gr.Button(
+                                "Greedy (T=0.0)", size="sm"
+                            )
                         with gr.Row():
                             prob_temp_slider = gr.Slider(
                                 minimum=0.0,
@@ -1216,13 +1378,13 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                                 min_width=110,
                                 label="Temperature",
                             )
-                            prob_topn_slider = gr.Slider(
-                                minimum=5,
-                                maximum=20,
-                                step=1,
-                                value=10,
+                            prob_rep_penalty_slider = gr.Slider(
+                                minimum=1.0,
+                                maximum=1.5,
+                                step=0.05,
+                                value=1.0,
                                 min_width=110,
-                                label="Số ứng viên Top-N",
+                                label="Repetition Penalty (1.0: tắt)",
                             )
                         with gr.Row():
                             prob_topk_slider = gr.Slider(
@@ -1231,16 +1393,24 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                                 step=5,
                                 value=0,
                                 min_width=110,
-                                label="Top-k (0 = tắt)",
+                                label="Top-k (0: tắt)",
                             )
                             prob_topp_slider = gr.Slider(
                                 minimum=0.1,
                                 maximum=1.0,
                                 step=0.05,
-                                value=0.9,
+                                value=1.0,
                                 min_width=110,
-                                label="Top-p",
+                                label="Top-p (1.0: tắt lọc)",
                             )
+                        prob_topn_slider = gr.Slider(
+                            minimum=5,
+                            maximum=20,
+                            step=1,
+                            value=10,
+                            min_width=110,
+                            label="Số ứng viên Top-N",
+                        )
                         with gr.Row():
                             analyze_prob_btn = gr.Button(
                                 "Phân tích xác suất", variant="primary"
@@ -1369,26 +1539,47 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
         # ==============================================================
         # GẮN SỰ KIỆN TƯƠNG TÁC
         # ==============================================================
-        def _on_select_eval_prompt(choice: str) -> str:
-            return extract_prompt_text(choice, engine.prompts_catalog)
+        def _on_select_eval_prompt(
+            choice: str, apply_sft_template: bool
+        ) -> tuple[str, str]:
+            text = extract_prompt_text(choice, engine.prompts_catalog)
+            return text, engine.inspect_prompt_tokens(text, bool(apply_sft_template))
 
         prompt_dropdown.change(
             fn=_on_select_eval_prompt,
-            inputs=[prompt_dropdown],
-            outputs=[prompt_box],
+            inputs=[prompt_dropdown, apply_sft_chk],
+            outputs=[prompt_box, prompt_inspector_md],
+        )
+        prompt_box.change(
+            fn=lambda text, sft_flag: engine.inspect_prompt_tokens(text, bool(sft_flag)),
+            inputs=[prompt_box, apply_sft_chk],
+            outputs=[prompt_inspector_md],
+        )
+        apply_sft_chk.change(
+            fn=lambda text, sft_flag: engine.inspect_prompt_tokens(text, bool(sft_flag)),
+            inputs=[prompt_box, apply_sft_chk],
+            outputs=[prompt_inspector_md],
         )
 
         preset_balanced_btn.click(
             fn=lambda: _apply_preset_config("balanced"),
-            outputs=[temp_slider, topk_slider, topp_slider],
+            outputs=[temp_slider, topk_slider, topp_slider, rep_penalty_slider],
+        )
+        preset_anti_repeat_btn.click(
+            fn=lambda: _apply_preset_config("anti_repeat"),
+            outputs=[temp_slider, topk_slider, topp_slider, rep_penalty_slider],
         )
         preset_greedy_btn.click(
             fn=lambda: _apply_preset_config("greedy"),
-            outputs=[temp_slider, topk_slider, topp_slider],
+            outputs=[temp_slider, topk_slider, topp_slider, rep_penalty_slider],
         )
         preset_diverse_btn.click(
             fn=lambda: _apply_preset_config("diverse"),
-            outputs=[temp_slider, topk_slider, topp_slider],
+            outputs=[temp_slider, topk_slider, topp_slider, rep_penalty_slider],
+        )
+        random_seed_btn.click(
+            fn=lambda: random.randint(1, 99999),
+            outputs=[seed_input],
         )
 
         def _on_generate(
@@ -1400,6 +1591,7 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
             top_p: float,
             seed: float | None,
             apply_sft_template: bool,
+            repetition_penalty: float,
         ) -> tuple[str, str, str, str]:
             try:
                 pre_res, sft_res = engine.compare_models(
@@ -1411,6 +1603,7 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                     top_p=float(top_p),
                     seed=int(seed) if seed is not None else 42,
                     apply_sft_template=bool(apply_sft_template),
+                    repetition_penalty=float(repetition_penalty),
                 )
             except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
                 err_msg = f"Lỗi đầu vào: {exc}"
@@ -1446,8 +1639,53 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                 topp_slider,
                 seed_input,
                 apply_sft_chk,
+                rep_penalty_slider,
             ],
             outputs=[pre_output, pre_metrics, sft_output, sft_metrics],
+        )
+
+        prob_prompt_dropdown.change(
+            fn=_on_select_eval_prompt,
+            inputs=[prob_prompt_dropdown, prob_sft_chk],
+            outputs=[prob_prompt_box, prob_inspector_md],
+        )
+        prob_prompt_box.change(
+            fn=lambda text, sft_flag: engine.inspect_prompt_tokens(text, bool(sft_flag)),
+            inputs=[prob_prompt_box, prob_sft_chk],
+            outputs=[prob_inspector_md],
+        )
+        prob_sft_chk.change(
+            fn=lambda text, sft_flag: engine.inspect_prompt_tokens(text, bool(sft_flag)),
+            inputs=[prob_prompt_box, prob_sft_chk],
+            outputs=[prob_inspector_md],
+        )
+
+        prob_preset_raw_btn.click(
+            fn=lambda: _apply_prob_preset_config("softmax_raw"),
+            outputs=[
+                prob_temp_slider,
+                prob_topk_slider,
+                prob_topp_slider,
+                prob_rep_penalty_slider,
+            ],
+        )
+        prob_preset_nucleus_btn.click(
+            fn=lambda: _apply_prob_preset_config("nucleus"),
+            outputs=[
+                prob_temp_slider,
+                prob_topk_slider,
+                prob_topp_slider,
+                prob_rep_penalty_slider,
+            ],
+        )
+        prob_preset_greedy_btn.click(
+            fn=lambda: _apply_prob_preset_config("greedy"),
+            outputs=[
+                prob_temp_slider,
+                prob_topk_slider,
+                prob_topp_slider,
+                prob_rep_penalty_slider,
+            ],
         )
 
         def _on_analyze_probs(
@@ -1458,6 +1696,7 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
             top_p: float,
             top_n: float,
             apply_sft_template: bool,
+            repetition_penalty: float,
         ) -> tuple[plt.Figure | None, list[list[Any]], str]:
             try:
                 res = engine.analyze_next_token(
@@ -1468,6 +1707,7 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                     top_p=float(top_p),
                     top_n=int(top_n),
                     apply_sft_template=bool(apply_sft_template),
+                    repetition_penalty=float(repetition_penalty),
                 )
                 return res.figure, res.rows, res.summary_markdown
             except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
@@ -1481,7 +1721,8 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
             top_p: float,
             top_n: float,
             apply_sft_template: bool,
-        ) -> tuple[str, plt.Figure | None, list[list[Any]], str]:
+            repetition_penalty: float,
+        ) -> tuple[str, str, plt.Figure | None, list[list[Any]], str]:
             try:
                 step_res = engine.analyze_next_token(
                     model_kind=model_choice,
@@ -1491,6 +1732,7 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                     top_p=float(top_p),
                     top_n=int(top_n),
                     apply_sft_template=bool(apply_sft_template),
+                    repetition_penalty=float(repetition_penalty),
                 )
                 updated_prompt = step_res.next_prompt_text
                 next_res = engine.analyze_next_token(
@@ -1501,15 +1743,25 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                     top_p=float(top_p),
                     top_n=int(top_n),
                     apply_sft_template=bool(apply_sft_template),
+                    repetition_penalty=float(repetition_penalty),
                 )
                 return (
                     updated_prompt,
+                    engine.inspect_prompt_tokens(
+                        updated_prompt, bool(apply_sft_template)
+                    ),
                     next_res.figure,
                     next_res.rows,
                     next_res.summary_markdown,
                 )
             except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
-                return prompt, None, [], f"**Thông báo:** {exc}"
+                return (
+                    prompt,
+                    engine.inspect_prompt_tokens(prompt, bool(apply_sft_template)),
+                    None,
+                    [],
+                    f"**Thông báo:** {exc}",
+                )
 
         analyze_prob_btn.click(
             fn=_on_analyze_probs,
@@ -1521,6 +1773,7 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                 prob_topp_slider,
                 prob_topn_slider,
                 prob_sft_chk,
+                prob_rep_penalty_slider,
             ],
             outputs=[prob_plot, prob_table, prob_summary_md],
         )
@@ -1535,8 +1788,15 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                 prob_topp_slider,
                 prob_topn_slider,
                 prob_sft_chk,
+                prob_rep_penalty_slider,
             ],
-            outputs=[prob_prompt_box, prob_plot, prob_table, prob_summary_md],
+            outputs=[
+                prob_prompt_box,
+                prob_inspector_md,
+                prob_plot,
+                prob_table,
+                prob_summary_md,
+            ],
         )
 
         attn_sample_dropdown.change(

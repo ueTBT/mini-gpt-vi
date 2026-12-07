@@ -333,3 +333,109 @@ def test_build_demo_creates_gradio_blocks(
         assert "Mini-GPT Tiếng Việt" in blocks.title
     finally:
         blocks.close()
+
+
+def test_demo_enhancements_rep_penalty_inspector_and_zero_tail_note(
+    tmp_path: Path,
+) -> None:
+    """Kiểm chứng 4 nâng cấp: repetition_penalty, Token Inspector, Top-p=1.0 và ghi chú đuôi 0%."""
+    pre_ckpt, tok_path, _ = _build_tiny_engine_fixtures(tmp_path, with_sft=False)
+    engine = demo_app.DemoEngine.from_paths(
+        pretrain_ckpt=pre_ckpt,
+        tokenizer_path=tok_path,
+        device_arg="cpu",
+    )
+
+    # 1. BPE Token Inspector khi rỗng, bật khuôn SFT và tắt khuôn SFT
+    empty_md = engine.inspect_prompt_tokens("   ", apply_sft_template=True)
+    assert "Chưa có văn bản đầu vào" in empty_md
+
+    sft_md = engine.inspect_prompt_tokens("Trí tuệ nhân tạo", apply_sft_template=True)
+    assert "BPE Token Inspector" in sft_md
+    assert "<|user|>↵Trí tuệ nhân tạo↵<|assistant|>↵" in sft_md
+
+    raw_md = engine.inspect_prompt_tokens("Trí tuệ nhân tạo", apply_sft_template=False)
+    assert "Đang tắt" in raw_md
+
+    # 2. Sinh văn bản với repetition_penalty hiển thị RP trong metrics
+    gen_rp = engine.generate_single(
+        model_kind="pretrain",
+        prompt="Trí tuệ nhân tạo đang",
+        max_new_tokens=8,
+        temperature=0.0,
+        seed=42,
+        repetition_penalty=1.25,
+    )
+    assert gen_rp.available is True
+    assert "RP: 1.25" in gen_rp.status_message
+
+    # 3. Analyze next token mặc định top_p=1.0 không cắt đuôi và hỗ trợ repetition_penalty
+    res_unfiltered = engine.analyze_next_token(
+        model_kind="pretrain",
+        prompt="Trí tuệ nhân tạo đang",
+        temperature=1.0,
+        top_n=10,
+        repetition_penalty=1.5,
+    )
+    try:
+        assert "Giải thích:" not in res_unfiltered.summary_markdown
+        assert all(float(r[3]) > 0.0 for r in res_unfiltered.rows)
+    finally:
+        plt.close(res_unfiltered.figure)
+
+    # 4. Khi lọc Top-k=3 + Top-p=0.9 hoặc Greedy T=0.0 tạo hạng 0.00%, summary phải có Giải thích
+    res_clipped = engine.analyze_next_token(
+        model_kind="pretrain",
+        prompt="Trí tuệ nhân tạo đang",
+        temperature=0.8,
+        top_k=3,
+        top_p=0.9,
+        top_n=10,
+    )
+    try:
+        assert any(float(r[3]) == 0.0 for r in res_clipped.rows)
+        assert "Giải thích:" in res_clipped.summary_markdown
+        assert "Top-k=3" in res_clipped.summary_markdown
+        assert "Top-p=0.90" in res_clipped.summary_markdown
+    finally:
+        plt.close(res_clipped.figure)
+
+    res_greedy = engine.analyze_next_token(
+        model_kind="pretrain",
+        prompt="Trí tuệ nhân tạo đang",
+        temperature=0.0,
+        top_n=5,
+    )
+    try:
+        assert "Giải thích:" in res_greedy.summary_markdown
+        assert "Greedy" in res_greedy.summary_markdown
+    finally:
+        plt.close(res_greedy.figure)
+
+    # 5. Helper preset cho Tab 1 và Tab 2 trả về đúng cấu hình chuẩn
+    assert demo_app._apply_preset_config("anti_repeat") == (0.8, 0, 0.9, 1.15)
+    assert demo_app._apply_prob_preset_config("softmax_raw") == (0.8, 0, 1.0, 1.0)
+    assert demo_app._apply_prob_preset_config("nucleus") == (0.8, 0, 0.9, 1.0)
+
+    # 6. Nối token Top-1 ở chế độ SFT + Bọc khuôn phải giữ thẻ <|user|>...<|assistant|>
+    sft_ckpt = tmp_path / "sft_step_ckpt.pt"
+    _save_tiny_checkpoint(
+        sft_ckpt, vocab_size=int(engine.tokenizer.get_vocab_size()), block_size=32, seed=99
+    )
+    ok_sft, _ = engine.reload_sft_checkpoint(local_path=str(sft_ckpt))
+    assert ok_sft is True
+    step_sft = engine.analyze_next_token(
+        model_kind="sft",
+        prompt="Thủ đô của Việt Nam là thành phố nào?",
+        temperature=0.8,
+        top_n=5,
+        apply_sft_template=True,
+    )
+    try:
+        if "<|endoftext|>" not in step_sft.summary_markdown:
+            assert step_sft.next_prompt_text.startswith("<|user|>")
+            assert "<|assistant|>" in step_sft.next_prompt_text
+    finally:
+        plt.close(step_sft.figure)
+
+
