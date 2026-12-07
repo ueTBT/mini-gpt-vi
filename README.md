@@ -78,7 +78,10 @@ Tất cả cấu hình dùng chung bộ từ điển BPE `V = 16,384`, độ dà
 
 - **Kaggle Dataset Dữ liệu Pre-train & SFT (A):** `/kaggle/input/datasets/nxb1102/mini-gpt-vi-data` (`train.bin`, `val.bin`, `test.bin`, `tokenizer.json`, `meta.json`, `sft_train.jsonl`, `sft_val.jsonl`)
 - **Kaggle Dataset Checkpoint Pre-train (B):** `/kaggle/input/datasets/tbt326/mini-gpt-vi-checkpoint/gpt_20m_ckpt_best.pt`
-- **Kho Trọng số & Tokenizer Công khai (Hugging Face Hub):** [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi) (công khai, gồm đầy đủ `gpt_20m_ckpt_best.pt` `237.28 MB`, `ckpt_sft_best.pt` `237.27 MB`, và `tokenizer.json` `0.63 MB`)
+- **Checkpoint Trước & Sau SFT (A — Hugging Face Hub Public):** [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi) (dùng với `--hf-repo bach11/mini-gpt-vi`):
+  - **Trước SFT (Pre-train 20M):** `gpt_20m_ckpt_best.pt` (`237.28 MB`)
+  - **Sau SFT (Instruction-tuned 20M):** `ckpt_sft_best.pt` (`237.27 MB`)
+  - **Tokenizer BPE 16k:** `tokenizer.json` (`0.63 MB`)
 
 Tải nhanh trọn bộ trọng số & tokenizer về máy hoặc Kaggle chỉ với 1 lệnh:
 
