@@ -333,7 +333,7 @@ Toàn bộ các số liệu dưới đây được đo đạc trực tiếp từ
 
 | Mô hình | Số tham số | Tokens huấn luyện | Test Loss (nats) | Test PPL (↓) | Test BPC (↓) | Thời gian chạy | Ghi chú kiến trúc |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **LSTM (2 tầng)** | ~12.0M | ~20.5M tokens (5,000 steps) | 4.9325 | 138.73 | 1.9230 | 3,203 s (~53.4 min) | Baseline tuần tự, context 256, embedding 512, hidden 512 |
+| **LSTM (2 tầng)** | 12.59M | 81.92M tokens (5,000 steps) | 4.9325 | 138.73 | 1.9230 | 3,203 s (~53.4 min) | Baseline tuần tự, context 256, embedding 512, hidden 512 |
 | **3-gram Kneser-Ney** | — | Toàn bộ tập Train | 4.0976 | 60.20 | 1.5975 | 885.8 s train (~14.8 min) + 157.0 s eval (~2.6 min) | Baseline thống kê 3-gram với làm mịn Kneser-Ney |
 | **Mini-GPT-3M** | 2.92M | 220.2M tokens (1 epoch, 3,360 steps) | 4.3301 | 75.95 | 1.6881 | 732 s (~12.2 min) | 4 layers, 4 heads, d=128 (Pre-LN, Tied, Scaled) |
 | **Mini-GPT-20M (Bản chính)** | **20.55M** | **440.4M tokens (2 epochs, 6,720 steps)** | **3.1789** | **24.02** | **1.2393** | 4,463 s (~74.4 min) | 8 layers, 6 heads, d=384 (Pre-LN, Tied, Scaled) |
