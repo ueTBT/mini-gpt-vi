@@ -270,7 +270,9 @@ def _read_checkpoint_summary(ckpt_path: Path, model: GPT) -> dict[str, Any]:
             for key in ("step", "global_step", "val_loss", "best_val_loss", "tokens_seen"):
                 if payload.get(key) is not None:
                     val = payload[key]
-                    if key == "best_val_loss" and info["val_loss"] is None:
+                    if key == "global_step" and info["step"] is None:
+                        info["step"] = int(val)
+                    elif key == "best_val_loss" and info["val_loss"] is None:
                         info["val_loss"] = float(val)
                     elif key in info:
                         info[key] = val
@@ -475,10 +477,13 @@ class DemoEngine:
 
         if self.sft_model is not None:
             sft_m = self.sft_info["n_params"] / 1e6
-            sft_detail = (
-                f"**Sau SFT:** Sẵn sàng — `{sft_m:.2f}M` tham số "
-                f"(`{Path(self.sft_info['path']).name}`)"
-            )
+            sft_step = self.sft_info.get("step")
+            sft_val = self.sft_info.get("val_loss")
+            sft_detail = f"**Sau SFT:** Sẵn sàng — `{sft_m:.2f}M` tham số"
+            if sft_step is not None:
+                sft_detail += f", step `{int(sft_step):,}`"
+            if sft_val is not None:
+                sft_detail += f", `val_loss = {float(sft_val):.4f}`"
         else:
             sft_detail = (
                 "**Sau SFT:** Đang chờ `ckpt_sft_best.pt` thật từ Thành viên A "

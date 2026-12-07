@@ -11,3 +11,6 @@ abl_3m_baseline,ablation_3m,configs/gpt_3m.yaml,2917504,0873b30,1500,98304000,4.
 abl_3m_postln,ablation_3m,configs/gpt_3m.yaml,2917504,0873b30,1500,98304000,5.0456,5.0358,153.82,4.9763,144.93,1.9400,0.0006,303.61,Tesla T4 x2,Micro-ablation Post-LayerNorm (+0.1887 test loss)
 abl_3m_untied,ablation_3m,configs/gpt_3m.yaml,5014656,0873b30,1500,98304000,4.7044,4.6926,109.14,4.6221,101.71,1.8020,0.0006,305.25,Tesla T4 x2,Micro-ablation Untied lm_head (+71.9% params)
 abl_3m_unscaled,ablation_3m,configs/gpt_3m.yaml,2917504,0873b30,1500,98304000,4.9113,4.8739,130.83,4.8126,123.05,1.8762,0.0006,303.57,Tesla T4 x2,Micro-ablation tat residual scaling 1/sqrt(2L)
+gpt_20m_sft_3ep,sft,configs/gpt_20m.yaml,20552064,e7d1c71,3000,,,2.3438,10.42,,,,0.0001,,Tesla T4,SFT 3 epochs (4000 train / 200 val); initial_val_loss=2.8363 -> best_val_loss=2.3438; sft_format D1=0.2815 D2=0.5895 Rep4=0.2108
+vocab_ablation_8k_pilot,vocab_ablation,GPT-3M (V=8192),1868928,,300,153600,,,,7.0975,1208.97,2.8159,0.0006,,CPU pilot,A vocab ablation 8k tren 128 test docs (366348 NFC chars; 3.6364 chars/tok)
+vocab_ablation_16k_pilot,vocab_ablation,GPT-3M (V=16384),2917504,,300,153600,,,,7.1863,1321.26,2.7484,0.0006,,CPU pilot,A vocab ablation 16k tren 128 test docs (366348 NFC chars; 3.7722 chars/tok; BPC tot hon 8k)
