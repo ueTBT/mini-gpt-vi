@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import textwrap
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -85,6 +86,13 @@ def smooth(values: np.ndarray, window: int) -> np.ndarray:
         return values.copy()
     kernel = np.ones(window, dtype=float) / window
     return np.convolve(values, kernel, mode="valid")
+
+
+def format_x_label(label: str, width: int = 12) -> str:
+    ##Ngắt dòng gọn cho nhãn trục X (ưu tiên xuống dòng trước dấu ngoặc đơn).
+    if " (" in label:
+        return label.replace(" (", "\n(", 1)
+    return textwrap.fill(label, width=width, break_on_hyphens=False)
 
 
 def configure_axes(axis: Any) -> None:
@@ -226,19 +234,20 @@ def plot_ppl_bpc(model_results: Dict[str, Dict[str, Any]], output_dir: Path) -> 
         print("Không đủ dữ liệu để tạo biểu đồ PPL và BPC.")
         return None
 
-    figure, axes = plt.subplots(1, 2, figsize=(7.0, 3.6))
+    wrapped_labels = [format_x_label(label) for label in labels]
+    figure, axes = plt.subplots(1, 2, figsize=(7.2, 3.6))
     positions = np.arange(len(labels))
-    ppl_bars = axes[0].bar(positions, ppl_values, color=OKABE_ITO[: len(labels)], width=0.65)
-    bpc_bars = axes[1].bar(positions, bpc_values, color=OKABE_ITO[: len(labels)], width=0.65)
+    ppl_bars = axes[0].bar(positions, ppl_values, color=OKABE_ITO[: len(labels)], width=0.6)
+    bpc_bars = axes[1].bar(positions, bpc_values, color=OKABE_ITO[: len(labels)], width=0.6)
     for axis, bars, title, ylabel, values in (
         (axes[0], ppl_bars, "Perplexity trên tập test", "PPL ↓", ppl_values),
         (axes[1], bpc_bars, "Bits-per-character trên tập test", "BPC ↓", bpc_values),
     ):
+        configure_axes(axis)
         annotate_bars(axis, bars)
         axis.set_title(title, fontsize=11)
         axis.set_ylabel(ylabel, fontsize=10)
-        axis.set_xticks(positions, labels, rotation=25, ha="right", fontsize=8)
-        configure_axes(axis)
+        axis.set_xticks(positions, wrapped_labels, rotation=0, ha="center", fontsize=8.5)
         finite = [value for value in values if np.isfinite(value)]
         if finite:
             axis.set_ylim(0, max(finite) * 1.22)
@@ -263,7 +272,8 @@ def plot_text_metrics(generation_results: Dict[str, Dict[str, Any]], output_dir:
         print("Không tìm thấy tệp kết quả sinh để tạo text_metrics_comparison.")
         return None
 
-    figure, axis = plt.subplots(figsize=(7.0, 4.0))
+    wrapped_labels = [format_x_label(label) for label in labels]
+    figure, axis = plt.subplots(figsize=(7.0, 4.2))
     positions = np.arange(len(labels))
     width = 0.24
     metric_labels = {
@@ -271,6 +281,7 @@ def plot_text_metrics(generation_results: Dict[str, Dict[str, Any]], output_dir:
         "distinct_2": "Distinct-2 ↑",
         "rep_4": "Lặp 4-gram ↓",
     }
+    configure_axes(axis)
     for index, key in enumerate(values):
         bars = axis.bar(
             positions + (index - 1) * width,
@@ -280,11 +291,19 @@ def plot_text_metrics(generation_results: Dict[str, Dict[str, Any]], output_dir:
             color=OKABE_ITO[index],
         )
         annotate_bars(axis, bars)
-    axis.set_title("So sánh chất lượng văn bản sinh", fontsize=12)
+    axis.set_title("So sánh chất lượng văn bản sinh", fontsize=12, pad=26)
     axis.set_ylabel("Giá trị chỉ số", fontsize=10)
-    axis.set_xticks(positions, labels, rotation=15, ha="right", fontsize=9)
-    axis.legend(fontsize=8, frameon=False)
-    configure_axes(axis)
+    axis.set_xticks(positions, wrapped_labels, rotation=0, ha="center", fontsize=9)
+    all_finite = [val for arr in values.values() for val in arr if np.isfinite(val)]
+    if all_finite:
+        axis.set_ylim(0, max(all_finite) * 1.15)
+    axis.legend(
+        loc="upper center",
+        bbox_to_anchor=(0.5, 1.09),
+        ncol=3,
+        fontsize=9,
+        frameon=False,
+    )
     figure.tight_layout()
     return save_figure(figure, output_dir, "text_metrics_comparison")
 
