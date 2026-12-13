@@ -865,7 +865,10 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
             best_val_loss = float(ckpt.get("best_val_loss", float("inf")))
             last_val_loss = float(ckpt.get("val_loss", float("nan")))
             last_train_loss = float(ckpt.get("train_loss", float("nan")))
-            _restore_rng_states(ckpt.get("rng_states"))
+            if not ctx.is_distributed or ctx.rank == 0:
+                _restore_rng_states(ckpt.get("rng_states"))
+            else:
+                set_seed(args.seed + ctx.rank + start_step * 1009)
             milestone_saved = (args.out_dir / "ckpt_scaling_snapshot.pt").is_file() or (
                 args.milestone_tokens > 0 and tokens_seen >= args.milestone_tokens
             )
@@ -1099,9 +1102,11 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                             "tokens_seen": tokens_seen,
                             "train_loss": round(last_train_loss, 6),
                             "val_loss": round(last_val_loss, 6)
-                            if math.isfinite(last_val_loss)
+                            if (did_eval and math.isfinite(last_val_loss))
                             else "",
-                            "val_ppl": round(val_ppl, 6) if math.isfinite(val_ppl) else "",
+                            "val_ppl": round(val_ppl, 6)
+                            if (did_eval and math.isfinite(val_ppl))
+                            else "",
                             "lr": current_lr,
                             "dt_ms": round(dt_ms, 2),
                             "tok_per_sec": round(tok_per_sec, 1),

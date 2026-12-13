@@ -149,13 +149,13 @@ Cả 5 cấu hình được huấn luyện bình đẳng trên cùng tập `trai
 - **Chất lượng sinh trên 50 prompt chuẩn (`max_new_tokens = 80`, `T = 0.8, k = 40, p = 0.9, seed = 42`):**
   - `LSTM 2 tầng` ([lstm_gen_eval.json](results/lstm_gen_eval.json)): `Distinct-1 = 0.2445` | `Distinct-2 = 0.6356` | `Rep-4 = 0.0258`
   - `Mini-GPT 20M (Pre-train)` ([gpt_gen_eval.json](results/gpt_gen_eval.json)): **`Distinct-1 = 0.2842`** | **`Distinct-2 = 0.6553`** | `Rep-4 = 0.1174`
-  - `Mini-GPT 20M (Sau SFT, sft_format)` ([gpt_sft_gen_eval.json](results/gpt_sft_gen_eval.json)): `Distinct-1 = 0.2815` | `Distinct-2 = 0.5895` | `Rep-4 = 0.2108` *(trả lời đúng trọng tâm câu hỏi và biết dừng tại `<|endoftext|>`, ví dụ câu hỏi #11 về Thủ đô Việt Nam đáp chuẩn `"thủ đô của Việt Nam là Hà Nội."`)*
+  - `Mini-GPT 20M (Sau SFT, sft_format)` ([gpt_sft_gen_eval.json](results/gpt_sft_gen_eval.json)): `Distinct-1 = 0.2815` | `Distinct-2 = 0.5895` | `Rep-4 = 0.2108` *(tuân thủ khuôn `<|user|>...<|assistant|>` và biết dừng đúng lúc tại `<|endoftext|>`; ở cấu hình batch `generate_eval.py` với `T=0.8, k=40, p=0.9`, `seed=42` toàn cục, câu #11 vẫn xuất hiện lệch sự kiện `"Thành phố Hồ Chí Minh."` như phân tích ảo giác ở Slide trang 13, trong khi ở chế độ Auto-Tune trọng tâm trên `app.py` với `T=0.35, Min-p=0.08, penalize_prompt=False` token `'·Hà'` chiếm `58.67%` xác suất và mô hình đáp đúng `"Thủ đô của Việt Nam là Hà Nội."`)*
 - **Lưới Sampling 12 cấu hình tách biến trên GPT-20M (`max_new_tokens = 128`, 600 mẫu):**
   - `Greedy (T=0.0)`: thoái hóa lặp cụm nặng (`Distinct-1 = 0.0779`, `Rep-4 = 0.8091`).
   - `T = 1.0` (tắt `k, p`): giảm lặp hơn 160 lần (`Rep-4 = 0.0050`, `Distinct-2 = 0.8953`).
   - `Top-p = 0.9` ($T=1.0$): cân bằng độ phong phú & lọc đuôi vô nghĩa (`Distinct-2 = 0.8349`, `Rep-4 = 0.0208`).
   - Tổ hợp thực dụng mặc định `(T=0.8, Top-p=0.9)`: `Distinct-1 = 0.2673`, `Distinct-2 = 0.6685`, `Rep-4 = 0.1119`.
-  - Bổ sung **CTRL `repetition_penalty = 1.25`** trên `app.py` (kiểm chứng trực tiếp với prompt #21 chế độ `Greedy T=0.0`): giảm `Rep-4` từ **`0.8800` $\to$ `0.0000`** (Pre-train) và từ **`0.4545` $\to$ `0.0000`** (Sau SFT).
+  - Bổ sung **CTRL `repetition_penalty`** (kèm tùy chọn `penalize_prompt=False` chỉ phạt phần mới sinh để không bóp nghẹt từ khóa câu hỏi) + **Min-p** + **No-Repeat N-gram** trên [src/models/gpt.py](src/models/gpt.py) & `app.py`.
 - **Chuyên môn hóa Attention Head Tiếng Việt (`8 × 6 = 48` heads):**
   - **`L3·H1` (Ghép từ liền trước $t-1$):** `prev_token_score = 0.9031`, ghép chặt các từ ghép hai âm tiết (*"Tr"+"í"*, *"tuệ"*, *"nhân"+"tạo"*, *"Thủ"+"đô"*).
   - **`L5·H5` (Ngữ cảnh xa $j \le t-3$):** `long_range_score = 0.5179`, liên kết động từ/đại từ về chủ ngữ và thực từ đầu câu.
@@ -165,6 +165,16 @@ Cả 5 cấu hình được huấn luyện bình đẳng trên cùng tập `trai
   <img src="report/figures/sampling_grid.png" alt="Ảnh hưởng của Temperature, Top-k và Top-p lên Distinct-1/2 và Rep-4" width="49%" />
   <img src="report/figures/attention_maps.png" alt="Bản đồ nhiệt Causal Self-Attention tiếng Việt trên các Head tiêu biểu" width="49%" />
 </p>
+
+### 4.5. Đánh giá Định tính Con người (Human Evaluation — `50` prompt, `3` người chấm)
+
+Kết quả chấm mù 3 người chấm độc lập (thang điểm `1–4`) và phân loại lỗi trên tập `50` prompt chuẩn:
+
+| Mô hình | Điểm trung bình ($\uparrow$) | Độ đồng thuận Krippendorff's $\alpha$ | Lỗi lạc đề / Drift Wiki | Lỗi lạc đề (`Off-topic`) | Lỗi ngữ pháp (`Grammar`) | Lặp (`Repetition`) | Ảo giác (`Hallucination`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **LSTM 2 tầng** | `1.34 ± 0.61` | `0.7488` | — | `74%` | `78%` | `64%` | — |
+| **Mini-GPT 20M (Pre-train)** | `2.00 ± 0.90` | `0.6647` | `42%` | — | `2%` | `68%` | `16%` |
+| **Mini-GPT 20M (Sau SFT)** | **`2.33 ± 0.98`** | `0.7284` | **`0%`** *(khử hoàn toàn)* | **`26%`** | **`8%`** | `64%` | `16%` |
 
 ---
 
@@ -177,7 +187,8 @@ mini-gpt-vi/
 ├── pyproject.toml                      # Khai báo package và phụ thuộc cốt lõi
 ├── requirements.txt                    # Danh sách thư viện cài đặt (PyTorch, tokenizers, gradio, ...)
 ├── configs/
-│   └── gpt_{3m,6m,10m,20m,27m}.yaml    # 5 cấu hình Scaling Law của Mini-GPT
+│   ├── gpt_{3m,6m,10m,20m,27m}.yaml    # 5 cấu hình Scaling Law của Mini-GPT
+│   └── gpt_3m_vocab8k.yaml             # Cấu hình Pilot Vocab Ablation V=8,192 (A)
 ├── docs/
 │   ├── 02_data_spec.md                 # Đặc tả dữ liệu, kiểm toán rò rỉ, BPE & SFT (A)
 │   ├── 04_training_spec.md             # Đặc tả kiến trúc, Pre-train, Scaling, Sampling & Demo (B)
@@ -198,17 +209,18 @@ mini-gpt-vi/
 │   ├── data/                           # download_wiki.py, clean.py, dedup.py, split.py, audit.py, prepare_pretrain.py, prepare_sft.py
 │   ├── tokenizer/                      # bpe.py, train_bpe.py, encode_bin.py
 │   ├── models/                         # gpt.py (B), ngram_lm.py (C), lstm_lm.py (C)
-│   ├── train/                          # train_lm.py (B), sample_grid.py (B), train_lstm.py (C), sft.py & sft_data.py (A)
+│   ├── train/                          # train_lm.py (B), sample_grid.py (B), train_lstm.py (C), sft.py, sft_data.py, sft_eval.py & ablation_bpc.py (A)
 │   ├── eval/                           # metrics.py, eval_ngram.py, generate_eval.py, eval_prompts.json (50 câu)
 │   └── analysis/                       # plot_results.py, human_eval.py (C)
-└── tests/                              # 56 kiểm thử đơn vị & tích hợp (CPU)
+└── tests/                              # 65 kiểm thử đơn vị & tích hợp (CPU)
     ├── test_data_pipeline.py           # Làm sạch NFC, MinHash LSH, chia 90/5/5 không rò rỉ
     ├── test_tokenizer.py               # 4 special tokens, round-trip 100 câu, uint16 .bin
     ├── test_sft_masking.py             # Mặt nạ -100 SFT & khói CPU
-    ├── test_gpt.py                     # Causal mask, init loss ln(V), 5 YAML, KV-Cache, repetition_penalty
+    ├── test_ablation_and_sft_eval.py   # Kiểm thử Vocab BPC Ablation & SFT Eval (A)
+    ├── test_gpt.py                     # Causal mask, init loss ln(V), 5 YAML, KV-Cache, sampling & repetition_penalty
     ├── test_checkpoint.py              # DDP, memmap/RAM parity, atomic save & exact resume
     ├── test_sampling.py                # Data Gate, lưới 12 cấu hình, heatmap attention
-    ├── test_app.py                     # Zero-Fabrication Gate, 3 Tab Gradio, BPE Token Inspector
+    ├── test_app.py                     # Zero-Fabrication Gate, Auto-Tune, 3 Tab Gradio, BPE Token Inspector
     └── test_reproduce_script.py        # Kiểm chứng định dạng LF, cú pháp Bash và cờ CLI của reproduce_results.sh
 ```
 
@@ -226,7 +238,7 @@ pip install -r requirements.txt
 
 ### 6.2. Kiểm chứng nhanh trên mọi máy sạch (`verify`)
 
-Chạy một lệnh duy nhất để kiểm tra toàn bộ **56 unit tests**, self-test `metrics.py`, 4 luồng `--dry_run` của baselines/eval, tái tạo toàn bộ biểu đồ từ [results/](results/) vào thư mục tạm hệ thống (không làm bẩn repo) và đối chiếu bảng số liệu tổng hợp:
+Chạy một lệnh duy nhất để kiểm tra toàn bộ **65 unit tests**, self-test `metrics.py`, 4 luồng `--dry_run` của baselines/eval, tái tạo toàn bộ biểu đồ từ [results/](results/) vào thư mục tạm hệ thống (không làm bẩn repo) và đối chiếu bảng số liệu tổng hợp:
 
 ```bash
 bash reproduce_results.sh
@@ -295,13 +307,14 @@ Hoặc dùng kịch bản tái tạo khi đã có sẵn tệp cục bộ: `bash 
 
 **3 Tab chức năng chính:**
 1. **Tab 1 — Sinh văn bản & So sánh Trước / Sau SFT:**
-   - Chọn nhanh từ 50 prompt chuẩn (`eval_prompts.json`), soi trực tiếp từng mảnh BPE subword so với `block_size=256` & bản xem trước khuôn `<|user|>...<|assistant|>` qua **BPE Token Inspector**.
-   - Tùy chỉnh `Temperature`, **`Repetition Penalty` (`1.0–1.5`, công thức CTRL)**, `Top-k`, `Top-p`, `Max New Tokens`, `Seed` (kèm nút **`Đổi seed ngẫu nhiên`**) và 4 preset đối xứng (`Cân bằng`, `Chống lặp rp=1.15`, `Greedy`, `Đa dạng`).
-   - Chạy song song Pre-train vs Sau SFT với thống kê tốc độ (`tok/s`), `Distinct-1`, `Distinct-2`, `Rep-4` tức thời.
-2. **Tab 2 — Xác suất Token Tiếp theo (`Top-N`):**
-   - Chọn prompt chuẩn + `BPE Token Inspector`, mặc định `Top-p = 1.0` hiển thị đầy đủ phân phối Softmax chưa lọc (kèm 3 preset: `Softmax gốc (T=0.8, p=1.0)`, `Lọc Nucleus (T=0.8, p=0.9)`, `Greedy (T=0.0)`), giải thích tự động khi bộ lọc cắt hạng đuôi về `0.00%`, và nút **`Nối token Top-1 và phân tích tiếp`** bảo toàn thẻ `<|user|>/<|assistant|>` cho mô hình Sau SFT.
+   - Chọn nhanh từ 50 prompt chuẩn (`eval_prompts.json`) hoặc gõ trực tiếp câu hỏi tiếng Việt; soi từng mảnh BPE subword so với `block_size=256` & bản xem trước khuôn `<|user|>...<|assistant|>` qua **BPE Token Inspector**, kèm nút **`Chuyển câu này sang Tab 2 soi xác suất`**.
+   - **Auto-Tune & 5 Phong cách giải mã (mặc định bật):** Tự nhận diện 5 dạng ý định (`QA`, `Giải thích`, `Tóm tắt & Suy luận`, `Viết đoạn văn`, `Viết tiếp câu mở đầu`) và cho phép chọn nhanh phong cách (`Tự động`, `Chính xác & Bám sát Top-1`, `Mượt mà`, `Sáng tạo`, `Thủ công`) — tự động tinh chỉnh `Temperature`, `Min-p`, `Top-k`, `Top-p`, `Repetition Penalty` *(chỉ phạt phần mới sinh)*, `No-Repeat N-gram` *(kèm chặn lặp qua ranh giới prompt cho câu viết tiếp)* và khuôn SFT.
+   - Hiển thị **xác suất bước 1, `P(TB)` & bảng xác suất từng token đã sinh** ngay trong Tab 1 (giải thích rõ lý do vì sao Sampling khác với Top-1), cùng Accordion **Cấu hình giải mã thủ công (Nâng cao)** và 4 preset.
+2. **Tab 2 — Xác suất Token Tiếp theo (`Top-N`) & Nối chuỗi Top-1:**
+   - **Auto-Tune Tab 2 (mặc định bật):** Tự động chuyển sang `Sau SFT + Bọc khuôn SFT` cho câu hỏi hoặc giữ `Trước SFT (Pre-train 20M)` (`T=0.60`) cho câu viết tiếp, chỉ phạt lặp phần đã nối (`RP=1.15`) và chặn 3-gram để bấm **`Nối token Top-1 và phân tích tiếp`** nhiều lần vẫn mượt, không lặp vòng.
+   - Giữ chuỗi Token-ID chính xác qua từng bước (khắc phục lỗi mất `\n` cuối dòng), hiển thị **Lịch sử nối Top-1**, hỗ trợ **`Lùi 1 bước (Undo)`**, **`Đặt lại câu gốc (Reset)`**, chú thích ký hiệu `↵`/`·`/`<|endoftext|>`, và cảnh báo chẩn đoán khi dùng `Trước SFT` cho câu hỏi `?`.
 3. **Tab 3 — Bản đồ Attention Tiếng Việt:**
-   - Vẽ ma trận Causal Self-Attention tam giác dưới theo `(Layer 0..7, Head 0..5)`, bảng chuyên môn hóa toàn bộ `48` head và 3 nút nhảy nhanh (`L3·H1` từ ghép $t-1$, `L5·H5` ngữ cảnh xa, `L4·H5` neo BOS).
+   - Vẽ ma trận Causal Self-Attention tam giác dưới theo `(Layer 0..7, Head 0..5)`, bảng chuyên môn hóa toàn bộ `48` head và 3 nút nhảy nhanh (`L3·H1` từ ghép $t-1$, `L5·H5` ngữ cảnh xa, `L4·H5` neo BOS); tự động đồng bộ checkbox `Bọc khuôn SFT` theo mô hình được chọn.
 
 ---
 

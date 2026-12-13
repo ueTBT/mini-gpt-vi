@@ -192,7 +192,13 @@ resolve_python() {
   for cand in \
     "python3" \
     "python" \
-    "/c/Users/Admin/miniconda3/python.exe"; do
+    "${CONDA_PREFIX:+${CONDA_PREFIX}/bin/python}" \
+    "${CONDA_PREFIX:+${CONDA_PREFIX}/python.exe}" \
+    "${HOME}/miniconda3/bin/python" \
+    "${HOME}/miniconda3/python.exe" \
+    "${HOME}/anaconda3/bin/python" \
+    "${HOME}/anaconda3/python.exe"; do
+    [ -z "${cand}" ] && continue
     if command -v "${cand}" >/dev/null 2>&1; then
       if "${cand}" -c "import sys; assert sys.version_info[0] == 3" >/dev/null 2>&1; then
         echo "${cand}"
@@ -666,7 +672,7 @@ run_sft() {
     --checkpoint "${pre_ckpt}" \
     --model-import src.models.gpt:load_gpt_from_checkpoint \
     --block-size 256 --batch-size 4 --grad-accum-steps 1 \
-    --epochs 3 --lr 1e-4 --eval-interval 50 --seed "${SEED}" "${sft_flags[@]}"
+    --epochs 3 --lr 1e-4 --eval-interval 250 --seed "${SEED}" "${sft_flags[@]}"
 }
 
 run_eval() {

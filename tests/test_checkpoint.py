@@ -280,6 +280,11 @@ def test_atomic_checkpoint_artifacts_and_milestone_snapshot(tmp_path: Path) -> N
         rows = list(csv.DictReader(f))
     assert len(rows) >= 4
     assert list(rows[0].keys()) == TRAIN_METRICS_HEADER
+    by_step = {int(r["step"]): r for r in rows}
+    assert by_step[1]["val_loss"] == ""
+    assert by_step[3]["val_loss"] == ""
+    assert math.isfinite(float(by_step[2]["val_loss"]))
+    assert math.isfinite(float(by_step[4]["val_loss"]))
 
     manifest = json.loads((log_dir / "run_manifest.json").read_text(encoding="utf-8"))
     assert manifest["run_id"] == "test_milestone"

@@ -520,8 +520,10 @@ class GPT(nn.Module):
         top_k: int | None,
         top_p: float | None,
         repetition_penalty: float = 1.0,
+        min_p: float | None = None,
+        no_repeat_ngram_size: int = 0,
     ) -> None:
-        """Kiểm tra tính hợp lệ của tham số Top-k, Nucleus Top-p và Repetition Penalty."""
+        """Kiểm tra tính hợp lệ của tham số Top-k, Nucleus Top-p, Min-p, N-gram và Repetition Penalty."""
         if top_k is not None and top_k <= 0:
             raise ValueError(f"top_k phải lớn hơn 0, nhận được {top_k}.")
         if top_p is not None and not 0.0 < top_p <= 1.0:
@@ -531,6 +533,14 @@ class GPT(nn.Module):
         if not math.isfinite(repetition_penalty) or repetition_penalty <= 0.0:
             raise ValueError(
                 f"repetition_penalty phải lớn hơn 0, nhận được {repetition_penalty}."
+            )
+        if min_p is not None and (not math.isfinite(min_p) or not 0.0 <= min_p <= 1.0):
+            raise ValueError(
+                f"min_p phải nằm trong đoạn [0.0, 1.0], nhận được {min_p}."
+            )
+        if no_repeat_ngram_size < 0:
+            raise ValueError(
+                f"no_repeat_ngram_size phải >= 0, nhận được {no_repeat_ngram_size}."
             )
 
     @staticmethod
@@ -565,14 +575,65 @@ class GPT(nn.Module):
         return penalized
 
     @staticmethod
+    def _apply_no_repeat_ngram_blocking(
+        next_logits: torch.Tensor,
+        generated_ids: torch.Tensor,
+        no_repeat_ngram_size: int,
+    ) -> torch.Tensor:
+        """Chặn lặp lại chính xác cụm ``no_repeat_ngram_size`` token trên phần đã sinh."""
+        if no_repeat_ngram_size < 2 or generated_ids.size(1) < no_repeat_ngram_size - 1:
+            return next_logits
+
+        prefix_len = no_repeat_ngram_size - 1
+        vocab_size = next_logits.size(-1)
+        blocked: torch.Tensor | None = None
+
+        for batch_idx in range(next_logits.size(0)):
+            seq = generated_ids[batch_idx].tolist()
+            prefix = tuple(seq[-prefix_len:])
+            banned: set[int] = set()
+            limit = len(seq) - no_repeat_ngram_size + 1
+            for start in range(limit):
+                if tuple(seq[start : start + prefix_len]) == prefix:
+                    cand_id = int(seq[start + prefix_len])
+                    if 0 <= cand_id < vocab_size:
+                        banned.add(cand_id)
+
+            if not banned or len(banned) >= vocab_size:
+                continue
+
+            row = next_logits[batch_idx]
+            finite_mask = torch.isfinite(row)
+            ban_tensor = torch.tensor(sorted(banned), dtype=torch.long, device=row.device)
+            remaining_mask = finite_mask.clone()
+            remaining_mask[ban_tensor] = False
+            if not remaining_mask.any():
+                continue
+
+            if blocked is None:
+                blocked = next_logits.clone()
+            blocked[batch_idx, ban_tensor] = float("-inf")
+
+        return blocked if blocked is not None else next_logits
+
+    @staticmethod
     def _filter_sampling_logits(
         next_logits: torch.Tensor,
         temperature: float,
         top_k: int | None,
         top_p: float | None,
+        min_p: float | None = None,
     ) -> torch.Tensor:
-        """Áp dụng Temperature scaling, lọc Top-k và lọc Nucleus Top-p trên logits."""
+        """Áp dụng Temperature scaling, lọc Min-p, Top-k và Nucleus Top-p trên logits."""
         scaled_logits = next_logits / temperature
+
+        if min_p is not None and min_p > 0.0:
+            probs = F.softmax(scaled_logits, dim=-1)
+            max_probs = probs.max(dim=-1, keepdim=True).values
+            remove_mask = probs < (max_probs * min_p)
+            top1_idx = probs.argmax(dim=-1, keepdim=True)
+            remove_mask.scatter_(1, top1_idx, False)
+            scaled_logits = scaled_logits.masked_fill(remove_mask, float("-inf"))
 
         if top_k is not None:
             k = min(top_k, scaled_logits.size(-1))
@@ -611,6 +672,11 @@ class GPT(nn.Module):
         top_p: float | None = None,
         top_n: int = 10,
         repetition_penalty: float = 1.0,
+        min_p: float | None = None,
+        no_repeat_ngram_size: int = 0,
+        penalize_prompt: bool = True,
+        prompt_len: int | None = None,
+        block_prompt_ngrams: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Trả về Top-N token ứng viên tiếp theo và xác suất sau lọc sampling.
 
@@ -623,6 +689,11 @@ class GPT(nn.Module):
             top_p: Tham số lọc Nucleus Top-p tùy chọn.
             top_n: Số lượng ứng viên xác suất cao nhất cần trả về.
             repetition_penalty: Hệ số phạt lặp token chuẩn CTRL (``1.0`` = tắt).
+            min_p: Ngưỡng lọc Min-p theo tỷ lệ xác suất đỉnh (``None`` hoặc ``0.0`` = tắt).
+            no_repeat_ngram_size: Chặn lặp lại cụm N token liên tiếp (``0`` = tắt).
+            penalize_prompt: Phạt cả prompt gốc hay chỉ phạt phần mới sinh sau ``prompt_len``.
+            prompt_len: Độ dài phần prompt gốc (tính theo token) để tách phần mới sinh.
+            block_prompt_ngrams: Có chặn N-gram lặp tính từ cả phần prompt gốc hay không.
 
         Returns:
             Tuple ``(top_probs, top_indices)``, mỗi tensor có shape ``(B, min(top_n, V))``
@@ -634,7 +705,13 @@ class GPT(nn.Module):
             )
         if top_n <= 0:
             raise ValueError(f"top_n phải lớn hơn 0, nhận được {top_n}.")
-        self._validate_sampling_args(top_k, top_p, repetition_penalty)
+        self._validate_sampling_args(
+            top_k,
+            top_p,
+            repetition_penalty,
+            min_p=min_p,
+            no_repeat_ngram_size=no_repeat_ngram_size,
+        )
 
         was_training = self.training
         self.eval()
@@ -645,9 +722,39 @@ class GPT(nn.Module):
                 else idx[:, -self.config.block_size :]
             )
             logits, _ = self(idx_cond)
-            next_logits = self._apply_repetition_penalty(
-                logits[:, -1, :], idx_cond, repetition_penalty
-            )
+            if penalize_prompt:
+                next_logits = self._apply_repetition_penalty(
+                    logits[:, -1, :], idx_cond, repetition_penalty
+                )
+            elif prompt_len is None:
+                # Bước 1 khi penalize_prompt=False: chưa có token mới sinh nào -> không phạt prompt
+                next_logits = logits[:, -1, :]
+            else:
+                safe_prompt_len = max(0, int(prompt_len))
+                gen_tokens = idx[:, safe_prompt_len:]
+                if gen_tokens.size(1) == 0:
+                    next_logits = logits[:, -1, :]
+                else:
+                    seen_window = (
+                        gen_tokens
+                        if gen_tokens.size(1) <= self.config.block_size
+                        else gen_tokens[:, -self.config.block_size :]
+                    )
+                    next_logits = self._apply_repetition_penalty(
+                        logits[:, -1, :], seen_window, repetition_penalty
+                    )
+
+            if no_repeat_ngram_size >= 2:
+                if block_prompt_ngrams:
+                    ngram_source = idx_cond
+                elif prompt_len is None:
+                    ngram_source = idx[:, idx.size(1) :]
+                else:
+                    ngram_source = idx[:, max(0, int(prompt_len)) :]
+                if ngram_source.size(1) >= no_repeat_ngram_size:
+                    next_logits = self._apply_no_repeat_ngram_blocking(
+                        next_logits, ngram_source, no_repeat_ngram_size
+                    )
 
             if temperature <= 0.0:
                 probs = torch.zeros_like(next_logits)
@@ -655,7 +762,7 @@ class GPT(nn.Module):
                 probs.scatter_(1, top1, 1.0)
             else:
                 filtered_logits = self._filter_sampling_logits(
-                    next_logits, temperature, top_k, top_p
+                    next_logits, temperature, top_k, top_p, min_p=min_p
                 )
                 probs = F.softmax(filtered_logits, dim=-1)
 
@@ -676,14 +783,20 @@ class GPT(nn.Module):
         eos_token_id: int | None = None,
         use_cache: bool = True,
         repetition_penalty: float = 1.0,
-    ) -> torch.Tensor:
+        min_p: float | None = None,
+        no_repeat_ngram_size: int = 0,
+        penalize_prompt: bool = True,
+        block_prompt_ngrams: bool = False,
+        return_step_stats: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, list[dict[str, Any]]]:
         """Sinh tiếp chuỗi token theo cơ chế tự hồi quy (autoregressive decoding).
 
         Tự động lưu và khôi phục chế độ ``self.training`` ban đầu sau khi sinh xong.
-        Hỗ trợ Greedy decoding (``temperature <= 0``), Temperature scaling, Top-k,
-        Nucleus Top-p (Holtzman et al., 2020), Repetition Penalty chuẩn CTRL và tăng
-        tốc bằng KV-Cache (``use_cache=True``) trong ngưỡng ``block_size`` rồi chuyển
-        sang cửa sổ trượt để giữ tương đương toán học.
+        Hỗ trợ Greedy decoding (``temperature <= 0``), Temperature scaling, Min-p, Top-k,
+        Nucleus Top-p (Holtzman et al., 2020), Repetition Penalty chuẩn CTRL, chặn lặp
+        N-gram (``no_repeat_ngram_size``), trả kèm xác suất từng bước và tăng tốc bằng
+        KV-Cache (``use_cache=True``) trong ngưỡng ``block_size`` rồi chuyển sang cửa
+        sổ trượt để giữ tương đương toán học.
 
         Args:
             idx: Chuỗi token mồi (prompt) ban đầu có shape ``(B, T)``.
@@ -693,13 +806,23 @@ class GPT(nn.Module):
             top_k: Nếu khác ``None``, chỉ giữ lại ``top_k`` token có logit cao nhất.
             top_p: Nếu khác ``None`` và ``< 1.0``, giữ lại tập token nhỏ nhất có tổng
                 xác suất tích lũy đạt ngưỡng ``top_p`` (Nucleus sampling).
-            eos_token_id: Nếu khác ``None``, dừng sớm khi mọi chuỗi trong batch đều
-                đã sinh ra token kết thúc ``eos_token_id``.
+            eos_token_id: Nếu khác ``None``, giữ nguyên ``eos_token_id`` cho các dòng
+                đã hoàn tất và dừng sớm khi mọi chuỗi trong batch đều kết thúc.
             use_cache: Bật KV-Cache trong giới hạn ``block_size`` để tăng tốc suy luận.
             repetition_penalty: Hệ số phạt lặp token chuẩn CTRL (``1.0`` = tắt).
+            min_p: Ngưỡng lọc Min-p giữ token có ``p >= min_p * max_p`` (``None`` = tắt).
+            no_repeat_ngram_size: Chặn lặp lại chính xác cụm N token trong phần đã sinh
+                (``>= 2`` để bật, ``0`` = tắt).
+            penalize_prompt: Có áp dụng ``repetition_penalty`` lên cả token prompt hay
+                chỉ phạt phần token mới sinh (``False`` tránh bóp nghẹt từ khóa câu hỏi).
+            block_prompt_ngrams: Nếu ``True``, xét lặp N-gram trên cả phần prompt gốc
+                (hữu ích cho câu viết tiếp để không lặp lại đuôi prompt).
+            return_step_stats: Nếu ``True``, trả tuple ``(out, step_stats)`` ghi lại
+                xác suất token được chọn và Top-1 ở từng bước của dòng đầu tiên.
 
         Returns:
-            Tensor chuỗi token đã nối thêm có shape ``(B, T + k)`` với ``k <= max_new_tokens``.
+            Tensor chuỗi token đã nối thêm ``(B, T + k)``, hoặc tuple ``(out, step_stats)``
+            khi ``return_step_stats=True``.
 
         Raises:
             ValueError: Nếu ``idx`` không hợp lệ hoặc tham số sampling ngoài miền cho phép.
@@ -712,16 +835,24 @@ class GPT(nn.Module):
             raise ValueError(
                 f"max_new_tokens phải >= 0, nhận được {max_new_tokens}."
             )
-        self._validate_sampling_args(top_k, top_p, repetition_penalty)
+        self._validate_sampling_args(
+            top_k,
+            top_p,
+            repetition_penalty,
+            min_p=min_p,
+            no_repeat_ngram_size=no_repeat_ngram_size,
+        )
 
         out = idx.clone()
         if max_new_tokens == 0:
-            return out
+            return (out, []) if return_step_stats else out
 
         was_training = self.training
         self.eval()
+        step_stats: list[dict[str, Any]] = []
         try:
             batch_size = out.size(0)
+            prompt_len = out.size(1)
             finished = torch.zeros(batch_size, dtype=torch.bool, device=out.device)
             past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None
 
@@ -746,23 +877,79 @@ class GPT(nn.Module):
                     )
                     logits, _ = self(idx_cond)  # type: ignore[misc]
 
-                seen_window = (
-                    out
-                    if out.size(1) <= self.config.block_size
-                    else out[:, -self.config.block_size :]
-                )
-                next_logits = self._apply_repetition_penalty(
-                    logits[:, -1, :], seen_window, repetition_penalty
-                )
+                if penalize_prompt:
+                    seen_window = (
+                        out
+                        if out.size(1) <= self.config.block_size
+                        else out[:, -self.config.block_size :]
+                    )
+                    next_logits = self._apply_repetition_penalty(
+                        logits[:, -1, :], seen_window, repetition_penalty
+                    )
+                else:
+                    gen_tokens = out[:, prompt_len:]
+                    if gen_tokens.size(1) == 0:
+                        next_logits = logits[:, -1, :]
+                    else:
+                        seen_window = (
+                            gen_tokens
+                            if gen_tokens.size(1) <= self.config.block_size
+                            else gen_tokens[:, -self.config.block_size :]
+                        )
+                        next_logits = self._apply_repetition_penalty(
+                            logits[:, -1, :], seen_window, repetition_penalty
+                        )
+
+                if no_repeat_ngram_size >= 2:
+                    if block_prompt_ngrams:
+                        ngram_source = (
+                            out
+                            if out.size(1) <= self.config.block_size
+                            else out[:, -self.config.block_size :]
+                        )
+                    else:
+                        ngram_source = out[:, prompt_len:]
+                    next_logits = self._apply_no_repeat_ngram_blocking(
+                        next_logits, ngram_source, no_repeat_ngram_size
+                    )
 
                 if temperature <= 0.0:
+                    probs: torch.Tensor | None = None
                     idx_next = torch.argmax(next_logits, dim=-1, keepdim=True)  # (B, 1)
                 else:
                     scaled_logits = self._filter_sampling_logits(
-                        next_logits, temperature, top_k, top_p
+                        next_logits, temperature, top_k, top_p, min_p=min_p
                     )
                     probs = F.softmax(scaled_logits, dim=-1)
                     idx_next = torch.multinomial(probs, num_samples=1)  # (B, 1)
+
+                if return_step_stats and not bool(finished[0].item()):
+                    chosen_id = int(idx_next[0, 0].item())
+                    if probs is None:
+                        chosen_prob = 1.0
+                        top1_id = chosen_id
+                        top1_prob = 1.0
+                    else:
+                        chosen_prob = float(probs[0, chosen_id].item())
+                        top1_val, top1_idx = probs[0].max(dim=-1)
+                        top1_id = int(top1_idx.item())
+                        top1_prob = float(top1_val.item())
+                    step_stats.append(
+                        {
+                            "step": len(step_stats) + 1,
+                            "chosen_id": chosen_id,
+                            "chosen_prob": chosen_prob,
+                            "top1_id": top1_id,
+                            "top1_prob": top1_prob,
+                        }
+                    )
+
+                if eos_token_id is not None and finished.any():
+                    idx_next = torch.where(
+                        finished.unsqueeze(-1),
+                        torch.full_like(idx_next, eos_token_id),
+                        idx_next,
+                    )
 
                 out = torch.cat((out, idx_next), dim=1)  # (B, T_cur + 1)
 
@@ -773,7 +960,7 @@ class GPT(nn.Module):
         finally:
             self.train(was_training)
 
-        return out
+        return (out, step_stats) if return_step_stats else out
 
 
 _STANDARD_HEADS_BY_EMBD = {

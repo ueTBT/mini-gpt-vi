@@ -501,3 +501,274 @@ def test_hf_repo_auto_resolves_all_three_default_filenames(
     assert engine.sft_model is not None
     assert "Sau SFT:** Sẵn sàng" in engine.status_markdown()
 
+
+def test_auto_tune_profiles_and_demo_audit_fixes(tmp_path: Path) -> None:
+    """Kiểm chứng Auto-Tune 5 dạng câu hỏi và các bản vá F3/F4/F5 trên app.py."""
+    pre_ckpt, tok_path, sft_ckpt = _build_tiny_engine_fixtures(tmp_path, with_sft=True)
+    engine = demo_app.DemoEngine.from_paths(
+        pretrain_ckpt=pre_ckpt,
+        tokenizer_path=tok_path,
+        sft_ckpt=sft_ckpt,
+        device_arg="cpu",
+    )
+
+    # 1. Auto-Tune phân loại chuẩn 5 dạng câu hỏi (kể cả câu người dùng tự gõ ngoài catalog)
+    cases = [
+        ("Thủ đô của Việt Nam là thành phố nào?", "qa", True),
+        ("Nước nào đông dân nhất thế giới?", "qa", True),
+        ("Giải thích ngắn gọn mạng nơ-ron nhân tạo là gì.", "explanation", True),
+        ("Viết một đoạn văn ngắn về mùa thu Hà Nội.", "writing", True),
+        ("Tóm tắt đoạn văn sau thành một ý chính: Trời hôm nay rất đẹp.", "summarization_reasoning", True),
+        ("Ngày xửa ngày xưa, ở một ngôi làng nhỏ ven sông có", "continuation", False),
+    ]
+    for prompt_text, expected_cat, expected_sft in cases:
+        profile = demo_app.recommend_decoding_profile(prompt_text, engine.prompts_catalog)
+        assert profile.category == expected_cat
+        assert profile.apply_sft_template is expected_sft
+        assert profile.penalize_prompt is False
+        banner = demo_app.format_auto_tune_markdown(profile, enabled=True)
+        assert profile.label in banner
+        assert "Auto-Tune (Đang bật)" in banner
+
+    manual_banner = demo_app.format_auto_tune_markdown(
+        demo_app.AUTO_DECODE_PROFILES["qa"], enabled=False
+    )
+    assert "Auto-Tune (Đang tắt" in manual_banner
+
+    # 2. Fix F3: Chuyển radio sang Sau SFT mặc định bật khuôn SFT; Pre-train thì tắt
+    assert demo_app._default_sft_template_for_model(demo_app.MODE_SFT) is True
+    assert demo_app._default_sft_template_for_model(demo_app.MODE_PRETRAIN) is False
+
+    # 3. Fix F4.1: Chuỗi đã có thẻ <|user|>/<|assistant|> phải giữ nguyên ký tự xuống dòng cuối
+    sft_raw_prompt = "<|user|>\nXin chào bạn\n<|assistant|>\n"
+    prepared = engine._prepare_prompt_text(sft_raw_prompt, "sft", True)
+    assert prepared == sft_raw_prompt
+    assert prepared.endswith("<|assistant|>\n")
+
+    # 4. Fix F4.2: analyze_next_token(..., create_figure=False) không rò rỉ figure matplotlib
+    figs_before = len(plt.get_fignums())
+    res_no_fig = engine.analyze_next_token(
+        model_kind="sft",
+        prompt="Thủ đô của Việt Nam là thành phố nào?",
+        temperature=0.8,
+        apply_sft_template=True,
+        create_figure=False,
+    )
+    assert res_no_fig.figure is None
+    assert len(plt.get_fignums()) == figs_before
+    assert len(res_no_fig.rows) == 10
+
+    # 5. generate_single với min_p + no_repeat_ngram_size + penalize_prompt=False hiển thị đầy đủ metrics
+    res_auto = engine.generate_single(
+        model_kind="sft",
+        prompt="Thủ đô của Việt Nam là thành phố nào?",
+        max_new_tokens=10,
+        temperature=0.35,
+        top_k=30,
+        top_p=0.85,
+        min_p=0.08,
+        repetition_penalty=1.12,
+        no_repeat_ngram_size=3,
+        penalize_prompt=False,
+        apply_sft_template=True,
+        seed=42,
+    )
+    assert res_auto.available is True
+    assert "RP: 1.12" in res_auto.status_message
+    assert "Min-p: 0.08" in res_auto.status_message
+    assert "No-Repeat: 3-gram" in res_auto.status_message
+
+
+def test_tab2_prob_auto_tune_and_pretrain_diagnostic(tmp_path: Path) -> None:
+    """Kiểm chứng Auto-Tune Tab 2, làm sạch inspector Pre-train, lọc min_p và chẩn đoán."""
+    pre_ckpt, tok_path, sft_ckpt = _build_tiny_engine_fixtures(tmp_path, with_sft=True)
+    engine = demo_app.DemoEngine.from_paths(
+        pretrain_ckpt=pre_ckpt,
+        tokenizer_path=tok_path,
+        sft_ckpt=sft_ckpt,
+        device_arg="cpu",
+    )
+
+    # 1. recommend_prob_config chọn Sau SFT + T thấp cho câu hỏi; Pre-train + T=0.6 cho viết tiếp
+    qa_cfg = demo_app.recommend_prob_config(
+        "Sông nào dài nhất ở Việt Nam?",
+        engine.prompts_catalog,
+        sft_available=True,
+    )
+    assert qa_cfg.model_choice == demo_app.MODE_SFT
+    assert qa_cfg.apply_sft_template is True
+    assert qa_cfg.temperature == pytest.approx(0.35)
+
+    cont_cfg = demo_app.recommend_prob_config(
+        "Ngày xửa ngày xưa, ở một ngôi làng nhỏ ven sông có",
+        engine.prompts_catalog,
+        sft_available=True,
+    )
+    assert cont_cfg.model_choice == demo_app.MODE_PRETRAIN
+    assert cont_cfg.apply_sft_template is False
+    assert cont_cfg.temperature == pytest.approx(0.60)
+
+    # Multi-step <|user|>...<|assistant|> giữ nguyên chế độ SFT và nhiệt độ QA
+    step_cfg = demo_app.recommend_prob_config(
+        "<|user|>\nThủ đô của Việt Nam là thành phố nào?\n<|assistant|>\nThủ",
+        engine.prompts_catalog,
+        sft_available=True,
+    )
+    assert step_cfg.model_choice == demo_app.MODE_SFT
+    assert step_cfg.apply_sft_template is True
+    assert step_cfg.temperature == pytest.approx(0.35)
+
+    # Fallback an toàn khi thiếu SFT
+    no_sft_cfg = demo_app.recommend_prob_config(
+        "Sông nào dài nhất ở Việt Nam?",
+        engine.prompts_catalog,
+        sft_available=False,
+    )
+    assert no_sft_cfg.model_choice == demo_app.MODE_PRETRAIN
+    assert no_sft_cfg.apply_sft_template is False
+
+    # 2. BPE Token Inspector không hiển thị nhầm khuôn SFT khi chọn Trước SFT
+    pre_inspector = engine.inspect_prompt_tokens(
+        "Sông nào dài nhất ở Việt Nam?",
+        apply_sft_template=True,
+        model_kind=demo_app.MODE_PRETRAIN,
+    )
+    assert "Không áp dụng cho mô hình" in pre_inspector
+
+    # 3. analyze_next_token hỗ trợ lọc min_p và hiển thị chú thích cắt đuôi khi có hạng 0.00%
+    res_minp = engine.analyze_next_token(
+        model_kind=demo_app.MODE_SFT,
+        prompt="Thủ đô của Việt Nam là thành phố nào?",
+        temperature=0.1,
+        top_k=0,
+        top_p=1.0,
+        min_p=0.5,
+        top_n=20,
+        apply_sft_template=True,
+    )
+    try:
+        assert math.isclose(sum(float(r[3]) for r in res_minp.rows), 100.0, abs_tol=1.0)
+        assert float(res_minp.rows[0][3]) > 0.0
+        if any(float(r[3]) == 0.0 for r in res_minp.rows):
+            assert "Min-p=0.50" in res_minp.summary_markdown
+    finally:
+        if res_minp.figure is not None:
+            plt.close(res_minp.figure)
+
+    # 4. build_demo dựng trọn vẹn gr.Blocks mới (cả Auto-Tune Tab 1 và Tab 2)
+    blocks = demo_app.build_demo(engine)
+    try:
+        assert isinstance(blocks, gr.Blocks)
+    finally:
+        blocks.close()
+
+
+def test_tab1_tab2_unified_probs_styles_newline_and_undo(tmp_path: Path) -> None:
+    """Kiểm chứng phong cách giải mã Tab 1, thống kê xác suất sinh, giữ \\n và Undo/Reset Tab 2."""
+    pre_ckpt, tok_path, sft_ckpt = _build_tiny_engine_fixtures(tmp_path, with_sft=True)
+    engine = demo_app.DemoEngine.from_paths(
+        pretrain_ckpt=pre_ckpt,
+        tokenizer_path=tok_path,
+        sft_ckpt=sft_ckpt,
+        device_arg="cpu",
+    )
+
+    # 1. resolve_decoding_profile hỗ trợ 5 phong cách và giữ đúng khuôn SFT theo loại prompt
+    qa_prompt = "Thủ đô của Việt Nam là thành phố nào?"
+    cont_prompt = "Việc đọc sách mỗi ngày giúp mở rộng kiến thức và"
+    for style in demo_app.STYLE_CHOICES:
+        qa_prof = demo_app.resolve_decoding_profile(qa_prompt, style=style, catalog=engine.prompts_catalog)
+        cont_prof = demo_app.resolve_decoding_profile(cont_prompt, style=style, catalog=engine.prompts_catalog)
+        assert qa_prof.apply_sft_template is True
+        assert cont_prof.apply_sft_template is False
+        assert cont_prof.block_prompt_ngrams is True
+        if style == demo_app.STYLE_PRECISE:
+            assert qa_prof.temperature == pytest.approx(0.15)
+            assert qa_prof.min_p == pytest.approx(0.15)
+
+    # 2. Tab 1 generate_single xuất step_prob_rows, avg_chosen_prob_pct khớp analyze_next_token bước 1
+    gen_res = engine.generate_single(
+        model_kind=demo_app.MODE_PRETRAIN,
+        prompt="Trí tuệ nhân tạo đang",
+        max_new_tokens=6,
+        temperature=0.75,
+        top_k=30,
+        top_p=0.9,
+        min_p=0.05,
+        repetition_penalty=1.18,
+        no_repeat_ngram_size=3,
+        penalize_prompt=False,
+        block_prompt_ngrams=True,
+        apply_sft_template=False,
+        seed=42,
+    )
+    assert gen_res.available is True
+    assert len(gen_res.step_prob_rows) >= 1
+    assert "P(TB):" in gen_res.status_message
+    assert "Bước 1" in gen_res.first_step_summary
+
+    step1_check = engine.analyze_next_token(
+        model_kind=demo_app.MODE_PRETRAIN,
+        prompt="Trí tuệ nhân tạo đang",
+        temperature=0.75,
+        top_k=30,
+        top_p=0.9,
+        min_p=0.05,
+        top_n=10,
+        repetition_penalty=1.18,
+        no_repeat_ngram_size=3,
+        penalize_prompt=False,
+        block_prompt_ngrams=True,
+        create_figure=False,
+    )
+    assert gen_res.step_prob_rows[0][3] == step1_check.top1_label
+    assert math.isclose(float(gen_res.step_prob_rows[0][4]), step1_check.top1_prob_pct, abs_tol=0.02)
+
+    # 3. Regression test: _prepare_prompt_text phải giữ '\n' cuối dòng cho Pre-train (tránh lặp vô hạn ↵)
+    nl_prompt = "Việc đọc sách mỗi ngày.\n"
+    assert engine._prepare_prompt_text(nl_prompt, "pretrain", False) == nl_prompt
+    nl_ids = engine.tokenizer.encode(nl_prompt).ids
+    override_res = engine.analyze_next_token(
+        model_kind=demo_app.MODE_PRETRAIN,
+        prompt=nl_prompt,
+        temperature=0.60,
+        top_n=5,
+        prompt_ids_override=nl_ids,
+        prompt_prefix_len=len(nl_ids) - 1,
+        repetition_penalty=1.15,
+        no_repeat_ngram_size=3,
+        penalize_prompt=False,
+        block_prompt_ngrams=True,
+        create_figure=False,
+    )
+    assert override_res.prompt_ids == nl_ids
+
+    # 4. Chuỗi lịch sử Tab 2 + Lùi 1 bước (Undo) hoạt động nhất quán
+    history = [
+        {"step": 1, "id": 10, "label": "·các", "prob_pct": 18.5},
+        {"step": 2, "id": 20, "label": "·bạn", "prob_pct": 42.0},
+    ]
+    trace_md = demo_app.format_prob_trace_markdown(
+        engine.tokenizer,
+        cont_prompt,
+        [10, 20],
+        history,
+        engine.eos_token_id,
+        stopped_by_eos=False,
+    )
+    assert "Lịch sử nối Top-1 (`2` bước)" in trace_md
+    assert "`·các` (18.50%)" in trace_md
+
+    state = {
+        "base_prompt": cont_prompt,
+        "base_ids": [1, 2, 3],
+        "stepped_ids": [10, 20],
+        "history": history,
+        "model_choice": demo_app.MODE_PRETRAIN,
+        "apply_sft_template": False,
+    }
+    popped, prev_ids = demo_app.step_chain_pop_undo(state)
+    assert prev_ids == [1, 2, 3, 10]
+    assert len(popped["history"]) == 1
+    assert popped["stepped_ids"] == [10]
+

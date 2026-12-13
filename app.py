@@ -18,8 +18,10 @@ import inspect
 import math
 import os
 import random
+import re
 import sys
 import time
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -94,6 +96,489 @@ DEFAULT_HF_REPO = "bach11/mini-gpt-vi"
 DEFAULT_HF_PRETRAIN_FILE = "gpt_20m_ckpt_best.pt"
 DEFAULT_HF_SFT_FILE = "ckpt_sft_best.pt"
 DEFAULT_HF_TOKENIZER_FILE = "tokenizer.json"
+
+
+@dataclass(frozen=True)
+class AutoDecodeProfile:
+    """Cấu hình giải mã tối ưu được chọn tự động theo dạng câu hỏi tiếng Việt."""
+
+    category: str
+    label: str
+    reason: str
+    temperature: float
+    top_k: int
+    top_p: float
+    min_p: float
+    repetition_penalty: float
+    no_repeat_ngram_size: int
+    max_new_tokens: int
+    apply_sft_template: bool
+    penalize_prompt: bool = False
+    block_prompt_ngrams: bool = False
+
+
+STYLE_AUTO = "Tự động tối ưu theo câu hỏi (Khuyến nghị)"
+STYLE_PRECISE = "Chính xác & Bám sát Top-1 (Gần Greedy)"
+STYLE_SMOOTH = "Mượt mà & Tự nhiên"
+STYLE_CREATIVE = "Sáng tạo & Đa dạng"
+STYLE_MANUAL = "Thủ công (Tự chỉnh thanh trượt)"
+
+STYLE_CHOICES: list[str] = [
+    STYLE_AUTO,
+    STYLE_PRECISE,
+    STYLE_SMOOTH,
+    STYLE_CREATIVE,
+    STYLE_MANUAL,
+]
+
+
+AUTO_DECODE_PROFILES: dict[str, AutoDecodeProfile] = {
+    "qa": AutoDecodeProfile(
+        category="qa",
+        label="Hỏi đáp kiến thức (QA)",
+        reason="Giữ nhiệt độ thấp (T=0.35), lọc Min-p=0.10 để cắt từ nhiễu, chỉ phạt lặp phần mới sinh (RP=1.18) và chặn 3-gram.",
+        temperature=0.35,
+        top_k=30,
+        top_p=0.85,
+        min_p=0.10,
+        repetition_penalty=1.18,
+        no_repeat_ngram_size=3,
+        max_new_tokens=64,
+        apply_sft_template=True,
+        penalize_prompt=False,
+        block_prompt_ngrams=False,
+    ),
+    "explanation": AutoDecodeProfile(
+        category="explanation",
+        label="Giải thích khái niệm",
+        reason="Cân bằng mạch lạc và chính xác (T=0.50, Min-p=0.10, RP=1.18, chặn 3-gram) để giải thích rõ ý.",
+        temperature=0.50,
+        top_k=35,
+        top_p=0.88,
+        min_p=0.10,
+        repetition_penalty=1.18,
+        no_repeat_ngram_size=3,
+        max_new_tokens=96,
+        apply_sft_template=True,
+        penalize_prompt=False,
+        block_prompt_ngrams=False,
+    ),
+    "summarization_reasoning": AutoDecodeProfile(
+        category="summarization_reasoning",
+        label="Tóm tắt & Suy luận",
+        reason="Tập trung xác suất cao (T=0.35, Top-k=25, Min-p=0.10) để bám sát dữ kiện câu hỏi hoặc đoạn tóm tắt.",
+        temperature=0.35,
+        top_k=25,
+        top_p=0.85,
+        min_p=0.10,
+        repetition_penalty=1.15,
+        no_repeat_ngram_size=3,
+        max_new_tokens=72,
+        apply_sft_template=True,
+        penalize_prompt=False,
+        block_prompt_ngrams=False,
+    ),
+    "writing": AutoDecodeProfile(
+        category="writing",
+        label="Viết đoạn văn / Soạn thảo",
+        reason="Độ phong phú mượt mà (T=0.65, Top-p=0.90, Min-p=0.10, RP=1.20, chặn 3-gram) để diễn đạt tự nhiên.",
+        temperature=0.65,
+        top_k=40,
+        top_p=0.90,
+        min_p=0.10,
+        repetition_penalty=1.20,
+        no_repeat_ngram_size=3,
+        max_new_tokens=96,
+        apply_sft_template=True,
+        penalize_prompt=False,
+        block_prompt_ngrams=False,
+    ),
+    "continuation": AutoDecodeProfile(
+        category="continuation",
+        label="Viết tiếp câu mở đầu",
+        reason="Tắt khuôn SFT, chặn lặp qua ranh giới prompt và lọc Min-p=0.10 (T=0.65, RP=1.18) để viết tiếp tự nhiên.",
+        temperature=0.65,
+        top_k=35,
+        top_p=0.88,
+        min_p=0.10,
+        repetition_penalty=1.18,
+        no_repeat_ngram_size=3,
+        max_new_tokens=80,
+        apply_sft_template=False,
+        penalize_prompt=False,
+        block_prompt_ngrams=True,
+    ),
+}
+
+_SUMM_REASONING_CUES = (
+    "tóm tắt",
+    "viết lại",
+    "sắp xếp",
+    "phân loại",
+    "dịch câu",
+    "dịch đoạn",
+    "dịch sang",
+    "trái nghĩa",
+    "đồng nghĩa",
+    "đặt một câu",
+    "đặt câu",
+    "cho câu:",
+    "nguyên nhân",
+    "nếu hôm nay",
+    "tất cả bao nhiêu",
+    "tính giá trị",
+    "tính kết quả",
+    "suy luận",
+)
+
+_EXPLANATION_CUES = (
+    "giải thích",
+    "khái niệm",
+    "định nghĩa",
+    "khác nhau giữa",
+    "phân biệt",
+    "quá trình",
+    "hoạt động như thế nào",
+    "ý nghĩa của",
+    "có nghĩa là gì",
+    "nguyên lý",
+    "tại sao chúng ta cần",
+    "tại sao cần",
+)
+
+_WRITING_CUES = (
+    "viết một",
+    "viết 3",
+    "viết 5",
+    "viết bài",
+    "viết đoạn",
+    "viết email",
+    "viết thư",
+    "viết lời",
+    "viết tin nhắn",
+    "soạn ",
+    "gợi ý ",
+    "lập danh sách",
+    "hãy viết",
+)
+
+_QA_PATTERN = re.compile(
+    r"\b(nào|bao nhiêu|vì sao|tại sao|khi nào|ở đâu|là gì|là ai|kể tên|cho biết|liệt kê|có mấy|làm thế nào|như thế nào|vai trò gì|đặc điểm gì)\b"
+)
+
+
+def recommend_decoding_profile(
+    prompt: str,
+    catalog: list[dict[str, Any]] | None = None,
+) -> AutoDecodeProfile:
+    """Tự động phân loại ý định prompt tiếng Việt và chọn cấu hình giải mã phù hợp."""
+    normalized = unicodedata.normalize("NFC", prompt or "").strip()
+    if not normalized:
+        return AUTO_DECODE_PROFILES["continuation"]
+
+    if catalog:
+        for item in catalog:
+            item_prompt = unicodedata.normalize("NFC", str(item.get("prompt", ""))).strip()
+            item_cat = str(item.get("category", "")).strip()
+            if item_prompt == normalized and item_cat in AUTO_DECODE_PROFILES:
+                return AUTO_DECODE_PROFILES[item_cat]
+
+    low = normalized.lower()
+    if any(cue in low for cue in _SUMM_REASONING_CUES):
+        return AUTO_DECODE_PROFILES["summarization_reasoning"]
+    if any(cue in low for cue in _EXPLANATION_CUES):
+        return AUTO_DECODE_PROFILES["explanation"]
+    if any(cue in low for cue in _WRITING_CUES):
+        return AUTO_DECODE_PROFILES["writing"]
+    if "?" in low or _QA_PATTERN.search(low) is not None:
+        return AUTO_DECODE_PROFILES["qa"]
+    return AUTO_DECODE_PROFILES["continuation"]
+
+
+def resolve_decoding_profile(
+    prompt: str,
+    style: str = STYLE_AUTO,
+    catalog: list[dict[str, Any]] | None = None,
+) -> AutoDecodeProfile:
+    """Kết hợp phân loại ý định prompt với phong cách giải mã do người dùng chọn."""
+    base = recommend_decoding_profile(prompt, catalog)
+    if style == STYLE_PRECISE:
+        return AutoDecodeProfile(
+            category=base.category,
+            label=f"{base.label} · Chính xác",
+            reason="Phong cách Chính xác (T=0.15, Min-p=0.15, RP=1.15, chặn 3-gram): bám sát từ Top-1 mà vẫn chống lặp.",
+            temperature=0.15,
+            top_k=15,
+            top_p=0.80,
+            min_p=0.15,
+            repetition_penalty=1.15,
+            no_repeat_ngram_size=3,
+            max_new_tokens=base.max_new_tokens,
+            apply_sft_template=base.apply_sft_template,
+            penalize_prompt=False,
+            block_prompt_ngrams=base.block_prompt_ngrams,
+        )
+    if style == STYLE_SMOOTH:
+        return AutoDecodeProfile(
+            category=base.category,
+            label=f"{base.label} · Mượt mà",
+            reason="Phong cách Mượt mà (T=0.55, Min-p=0.10, RP=1.20, chặn 3-gram): cân bằng tự nhiên và tránh lặp từ.",
+            temperature=0.55,
+            top_k=35,
+            top_p=0.88,
+            min_p=0.10,
+            repetition_penalty=1.20,
+            no_repeat_ngram_size=3,
+            max_new_tokens=base.max_new_tokens,
+            apply_sft_template=base.apply_sft_template,
+            penalize_prompt=False,
+            block_prompt_ngrams=base.block_prompt_ngrams,
+        )
+    if style == STYLE_CREATIVE:
+        return AutoDecodeProfile(
+            category=base.category,
+            label=f"{base.label} · Sáng tạo",
+            reason="Phong cách Sáng tạo (T=0.85, Top-p=0.92, Min-p=0.06, RP=1.18): mở rộng vốn từ diễn đạt.",
+            temperature=0.85,
+            top_k=50,
+            top_p=0.92,
+            min_p=0.06,
+            repetition_penalty=1.18,
+            no_repeat_ngram_size=3,
+            max_new_tokens=base.max_new_tokens,
+            apply_sft_template=base.apply_sft_template,
+            penalize_prompt=False,
+            block_prompt_ngrams=base.block_prompt_ngrams,
+        )
+    return base
+
+
+def format_auto_tune_markdown(
+    profile: AutoDecodeProfile,
+    enabled: bool,
+    style: str = STYLE_AUTO,
+) -> str:
+    """Hiển thị tóm tắt minh bạch các tham số Auto-Tune được áp dụng trên giao diện."""
+    sft_state = "Bật" if profile.apply_sft_template else "Tắt"
+    params_desc = (
+        f"`T={profile.temperature:.2f}`, `Min-p={profile.min_p:.2f}`, "
+        f"`Top-k={profile.top_k}`, `Top-p={profile.top_p:.2f}`, "
+        f"`RP={profile.repetition_penalty:.2f}` *(chỉ phạt phần sinh)*, "
+        f"`No-Repeat={profile.no_repeat_ngram_size}-gram`, "
+        f"`Max={profile.max_new_tokens}`, `Khuôn SFT={sft_state}`"
+    )
+    if enabled and style != STYLE_MANUAL:
+        return (
+            f"**Auto-Tune (Đang bật):** Nhận diện dạng **`{profile.label}`**\n\n"
+            f"- **Tham số áp dụng:** {params_desc}\n"
+            f"- **Lý do:** {profile.reason}"
+        )
+    return (
+        f"**Auto-Tune (Đang tắt — Chế độ thủ công):** Đang dùng giá trị bạn chỉnh trong mục "
+        f"*Cấu hình giải mã thủ công*. Gợi ý tự động cho câu này là **{profile.label}** ({params_desc})."
+    )
+
+
+def _default_sft_template_for_model(model_choice: str) -> bool:
+    """Tự bật khuôn SFT khi chuyển radio sang mô hình Sau SFT."""
+    normalized = model_choice.strip().lower()
+    return normalized in {"sft", "post-sft", "sau sft", MODE_SFT.lower()}
+
+
+@dataclass(frozen=True)
+class ProbAutoConfig:
+    """Cấu hình tự động cho Tab 2 (chọn mô hình và nhiệt độ phù hợp câu hỏi)."""
+
+    profile: AutoDecodeProfile
+    model_choice: str
+    apply_sft_template: bool
+    temperature: float
+    top_k: int
+    top_p: float
+    min_p: float
+    repetition_penalty: float
+    no_repeat_ngram_size: int
+    penalize_prompt: bool
+    block_prompt_ngrams: bool
+    note: str
+
+
+def _extract_user_segment(prompt: str) -> str:
+    """Tách câu hỏi gốc nếu chuỗi đang có sẵn thẻ <|user|>...<|assistant|>."""
+    if "<|user|>" in prompt:
+        after_user = prompt.split("<|user|>", 1)[1]
+        if "<|assistant|>" in after_user:
+            return after_user.split("<|assistant|>", 1)[0].strip()
+        return after_user.strip()
+    return prompt.strip()
+
+
+def recommend_prob_config(
+    prompt: str,
+    catalog: list[dict[str, Any]] | None = None,
+    sft_available: bool = True,
+) -> ProbAutoConfig:
+    """Tự động chọn mô hình và tham số phân phối Tab 2 sát với ngữ cảnh câu hỏi."""
+    raw = prompt or ""
+    has_chat_tags = "<|user|>" in raw or "<|assistant|>" in raw
+    user_text = _extract_user_segment(raw) if has_chat_tags else raw
+    profile = recommend_decoding_profile(user_text, catalog)
+
+    if has_chat_tags:
+        use_sft = bool(sft_available)
+        model_choice = MODE_SFT if use_sft else MODE_PRETRAIN
+        temp = profile.temperature if use_sft else 0.60
+        note = (
+            "Đang bám theo chuỗi hội thoại `<|user|>/<|assistant|>` trên **Sau SFT** "
+            "(chỉ phạt lặp phần mới nối + chặn 3-gram để nối tiếp không bị kẹt vòng lặp)."
+            if use_sft
+            else "Chưa có checkpoint Sau SFT thật nên tạm chạy trên **Trước SFT**."
+        )
+        return ProbAutoConfig(
+            profile=profile,
+            model_choice=model_choice,
+            apply_sft_template=use_sft,
+            temperature=temp,
+            top_k=0,
+            top_p=1.0,
+            min_p=0.0,
+            repetition_penalty=1.15,
+            no_repeat_ngram_size=3,
+            penalize_prompt=False,
+            block_prompt_ngrams=not use_sft,
+            note=note,
+        )
+
+    if profile.apply_sft_template and sft_available:
+        return ProbAutoConfig(
+            profile=profile,
+            model_choice=MODE_SFT,
+            apply_sft_template=True,
+            temperature=profile.temperature,
+            top_k=0,
+            top_p=1.0,
+            min_p=0.0,
+            repetition_penalty=1.15,
+            no_repeat_ngram_size=3,
+            penalize_prompt=False,
+            block_prompt_ngrams=False,
+            note=(
+                "Tự chuyển sang **Sau SFT + Bọc khuôn SFT**, hạ `Temperature` và bật chống lặp khi nối "
+                "để từng bước Top-1 đi đúng câu trả lời (tránh Pre-train dự đoán xuống dòng `↵` sau `?`)."
+            ),
+        )
+
+    if profile.apply_sft_template and not sft_available:
+        note = (
+            "Chưa có checkpoint Sau SFT thật nên tạm giữ **Trước SFT (Pre-train 20M)** với `T=0.60`."
+        )
+    else:
+        note = (
+            "Câu mở đầu viết tiếp: dùng **Trước SFT (Pre-train 20M)** với `T=0.60`, chỉ phạt phần đã nối "
+            "(`RP=1.15`) và chặn 3-gram qua ranh giới prompt để nối từng từ mượt và không lặp cụm."
+        )
+    return ProbAutoConfig(
+        profile=profile,
+        model_choice=MODE_PRETRAIN,
+        apply_sft_template=False,
+        temperature=0.60,
+        top_k=0,
+        top_p=1.0,
+        min_p=0.0,
+        repetition_penalty=1.15,
+        no_repeat_ngram_size=3,
+        penalize_prompt=False,
+        block_prompt_ngrams=True,
+        note=note,
+    )
+
+
+def format_prob_auto_tune_markdown(cfg: ProbAutoConfig, enabled: bool) -> str:
+    """Hiển thị tóm tắt Auto-Tune minh bạch cho Tab 2 Phân phối xác suất."""
+    sft_state = "Bật" if cfg.apply_sft_template else "Tắt"
+    short_model = "Sau SFT" if cfg.model_choice == MODE_SFT else "Trước SFT (Pre-train)"
+    desc = (
+        f"Mô hình=`{short_model}`, Khuôn SFT=`{sft_state}`, `T={cfg.temperature:.2f}`, "
+        f"`Top-k={cfg.top_k}`, `Top-p={cfg.top_p:.2f}`, `Min-p={cfg.min_p:.2f}`, "
+        f"`RP={cfg.repetition_penalty:.2f}` *(phần mới nối)*, `No-Repeat={cfg.no_repeat_ngram_size}-gram`"
+    )
+    if enabled:
+        return (
+            f"**Auto-Tune Tab 2 (Đang bật):** Nhận diện **`{cfg.profile.label}`**\n\n"
+            f"- **Thiết lập:** {desc}\n"
+            f"- **Lý do:** {cfg.note}"
+        )
+    return (
+        f"**Auto-Tune Tab 2 (Đang tắt — Chế độ thủ công):** Đang dùng mô hình & thanh trượt bạn chọn. "
+        f"Gợi ý tự động cho câu này: **{cfg.profile.label}** ({desc})."
+    )
+
+
+def format_prob_trace_markdown(
+    tokenizer: Any,
+    base_prompt: str,
+    stepped_ids: list[int],
+    history: list[dict[str, Any]],
+    eos_token_id: int,
+    stopped_by_eos: bool = False,
+) -> str:
+    """Hiển thị lịch sử chuỗi nối từng token Top-1 và xác suất qua các bước trên Tab 2."""
+    if not history and not stopped_by_eos:
+        return (
+            "**Lịch sử nối Top-1 (Tab 2):** Chưa nối bước nào. "
+            "Bấm **Phân tích xác suất** để xem phân phối hiện tại, hoặc bấm **Nối token Top-1 và phân tích tiếp** nhiều lần để theo dõi từng token."
+        )
+
+    clean_ids = [int(t) for t in stepped_ids if int(t) != int(eos_token_id)]
+    joined_text = (
+        tokenizer.decode(clean_ids, skip_special_tokens=True)
+        .replace("\n", "↵")
+        .replace("`", "'")
+    )
+    tail_items = history[-12:]
+    prefix = "… → " if len(history) > 12 else ""
+    chain_str = prefix + " → ".join(
+        f"{int(item['step'])}. `{str(item['label']).replace('`', chr(39))}` ({float(item['prob_pct']):.2f}%)"
+        for item in tail_items
+    )
+    eos_banner = (
+        "\n\n> Đã chạm `<|endoftext|>` — mô hình kết thúc câu trả lời. "
+        "Bấm **Lùi 1 bước (Undo)** hoặc **Đặt lại câu gốc (Reset)** để thử tiếp nhánh khác."
+        if stopped_by_eos
+        else ""
+    )
+    base_preview = base_prompt.strip().replace("\n", "↵").replace("`", "'")
+    if len(base_preview) > 100:
+        base_preview = f"{base_preview[:97]}..."
+    return (
+        f"**Lịch sử nối Top-1 (`{len(history)}` bước):**\n\n"
+        f"- **Câu gốc:** `{base_preview}`\n"
+        f"- **Phần đã nối:** `{joined_text or '(chưa có)'}`\n"
+        f"- **Chuỗi bước:** {chain_str or '(dừng ngay tại EOS)'}"
+        f"{eos_banner}"
+    )
+
+
+def step_chain_pop_undo(
+    state: dict[str, Any] | None,
+) -> tuple[dict[str, Any], list[int] | None]:
+    """Lùi 1 token trong trạng thái chuỗi Tab 2, trả về state mới và danh sách ID trước đó."""
+    if not isinstance(state, dict) or not state.get("base_ids"):
+        return {}, None
+    base_ids = [int(t) for t in state["base_ids"]]
+    stepped_ids = [int(t) for t in state.get("stepped_ids", [])]
+    history = list(state.get("history", []))
+    if stepped_ids:
+        stepped_ids = stepped_ids[:-1]
+    if history:
+        history = history[:-1]
+    updated = {
+        **state,
+        "base_ids": base_ids,
+        "stepped_ids": stepped_ids,
+        "history": history,
+    }
+    return updated, [*base_ids, *stepped_ids]
 
 
 def _configure_matplotlib() -> None:
@@ -303,16 +788,24 @@ class GenerationResult:
     distinct_2: float
     rep_4: float
     status_message: str
+    step_prob_rows: list[list[Any]] = field(default_factory=list)
+    avg_chosen_prob_pct: float = 0.0
+    first_step_summary: str = ""
 
 
 @dataclass
 class NextTokenResult:
     """Kết quả phân tích phân phối xác suất Top-N token tiếp theo."""
 
-    figure: plt.Figure
+    figure: plt.Figure | None
     rows: list[list[Any]]
     summary_markdown: str
     next_prompt_text: str
+    prompt_ids: list[int] = field(default_factory=list)
+    top1_id: int = 0
+    top1_label: str = ""
+    top1_prob_pct: float = 0.0
+    stopped_by_eos: bool = False
 
 
 @dataclass
@@ -519,27 +1012,35 @@ class DemoEngine:
         model_kind: str,
         apply_sft_template: bool,
     ) -> str:
-        cleaned = prompt.strip()
-        if not cleaned:
+        if not prompt or not prompt.strip():
             raise ValueError("Vui lòng nhập đoạn văn bản mở đầu tiếng Việt.")
-        if model_kind == "sft" and apply_sft_template and "<|user|>" not in cleaned:
-            return format_sft_prompt(cleaned)
-        return cleaned
+        if "<|user|>" in prompt or "<|assistant|>" in prompt:
+            return prompt.lstrip()
+        if model_kind == "sft" and apply_sft_template:
+            return format_sft_prompt(prompt.strip())
+        # Chỉ bỏ khoảng trắng/tab thừa đầu-cuối, giữ nguyên '\n' cuối dòng khi nối token ↵
+        return prompt.lstrip(" \t\r").rstrip(" \t\r")
 
     def inspect_prompt_tokens(
         self,
         prompt: str,
         apply_sft_template: bool = True,
         max_preview_tokens: int = 32,
+        model_kind: str | None = None,
     ) -> str:
         """Phân tích trực quan số lượng token BPE, từng mảnh subword và khuôn SFT."""
-        cleaned = prompt.strip()
-        if not cleaned:
+        if not prompt or not prompt.strip():
             return (
                 "**BPE Token Inspector:** Chưa có văn bản đầu vào. "
                 "Hãy nhập câu tiếng Việt hoặc chọn từ danh sách 50 prompt."
             )
 
+        has_chat_tags = "<|user|>" in prompt or "<|assistant|>" in prompt
+        cleaned = (
+            prompt.lstrip()
+            if has_chat_tags
+            else prompt.lstrip(" \t\r").rstrip(" \t\r")
+        )
         raw_ids = [int(tid) for tid in self.tokenizer.encode(cleaned).ids]
         if not raw_ids:
             return "**BPE Token Inspector:** Chuỗi chưa tách được token BPE nào."
@@ -562,7 +1063,18 @@ class DemoEngine:
             f"→ {formatted_pieces}"
         )
 
-        if apply_sft_template:
+        is_pretrain_only = model_kind is not None and model_kind.strip().lower() in {
+            "pretrain",
+            "pre",
+            "trước sft",
+            MODE_PRETRAIN.lower(),
+        }
+        if is_pretrain_only:
+            line_sft = (
+                "**Khuôn SFT:** Không áp dụng cho mô hình *Trước SFT (Pre-train)* "
+                "*(chỉ dùng cho Sau SFT)*."
+            )
+        elif apply_sft_template:
             sft_formatted = self._prepare_prompt_text(cleaned, "sft", True)
             sft_ids = [int(tid) for tid in self.tokenizer.encode(sft_formatted).ids]
             sft_preview = sft_formatted.replace("\n", "↵")
@@ -588,8 +1100,12 @@ class DemoEngine:
         seed: int = 42,
         apply_sft_template: bool = True,
         repetition_penalty: float = 1.0,
+        min_p: float = 0.0,
+        no_repeat_ngram_size: int = 0,
+        penalize_prompt: bool = False,
+        block_prompt_ngrams: bool = False,
     ) -> GenerationResult:
-        """Sinh tiếp văn bản cho một mô hình và trả kèm tốc độ, Distinct-n, Rep-4."""
+        """Sinh tiếp văn bản cho một mô hình và trả kèm tốc độ, xác suất từng bước, Distinct-n, Rep-4."""
         model, label = self._select_model(model_kind)
         if model is None:
             wait_text = self.sft_wait_reason or (
@@ -620,12 +1136,14 @@ class DemoEngine:
         temp = float(temperature)
         resolved_k = int(top_k) if top_k is not None and int(top_k) > 0 else None
         resolved_p = None if temp <= 0.0 else float(top_p)
+        resolved_min_p = float(min_p) if float(min_p) > 0.0 and temp > 0.0 else None
+        resolved_ngram = max(0, int(no_repeat_ngram_size))
         rep_pen = float(repetition_penalty)
 
         _set_seed(int(seed))
         idx = torch.tensor([prompt_ids], dtype=torch.long, device=self.device)
         t0 = time.perf_counter()
-        out = model.generate(
+        gen_out = model.generate(
             idx=idx,
             max_new_tokens=max_new,
             temperature=temp,
@@ -634,7 +1152,13 @@ class DemoEngine:
             eos_token_id=self.eos_token_id,
             use_cache=True,
             repetition_penalty=rep_pen,
+            min_p=resolved_min_p,
+            no_repeat_ngram_size=resolved_ngram,
+            penalize_prompt=bool(penalize_prompt),
+            block_prompt_ngrams=bool(block_prompt_ngrams),
+            return_step_stats=True,
         )
+        out, raw_step_stats = gen_out  # type: ignore[misc]
         if self.device.type == "cuda":
             torch.cuda.synchronize(self.device)
         elapsed_sec = max(time.perf_counter() - t0, 1e-6)
@@ -645,15 +1169,65 @@ class DemoEngine:
         if norm_kind == "sft" and apply_sft_template:
             generated_text = generated_text.strip()
 
+        visible_steps = len(clean_new_ids) + (1 if stopped_by_eos else 0)
+        trimmed_stats = list(raw_step_stats)[: max(0, visible_steps)]
+        step_prob_rows: list[list[Any]] = []
+        cur_prefix = list(prompt_ids)
+        prob_sum = 0.0
+        for st in trimmed_stats:
+            chosen_id = int(st["chosen_id"])
+            top1_id = int(st["top1_id"])
+            chosen_pct = float(st["chosen_prob"]) * 100.0
+            top1_pct = float(st["top1_prob"]) * 100.0
+            prob_sum += chosen_pct
+            chosen_label = decode_single_candidate(
+                self.tokenizer, cur_prefix, chosen_id, self.eos_token_id
+            )
+            top1_label = decode_single_candidate(
+                self.tokenizer, cur_prefix, top1_id, self.eos_token_id
+            )
+            step_prob_rows.append(
+                [
+                    int(st["step"]),
+                    chosen_label,
+                    round(chosen_pct, 2),
+                    top1_label,
+                    round(top1_pct, 2),
+                ]
+            )
+            cur_prefix.append(chosen_id)
+
+        avg_chosen_prob_pct = (
+            float(prob_sum / len(step_prob_rows)) if step_prob_rows else 0.0
+        )
+        if step_prob_rows:
+            s1 = step_prob_rows[0]
+            if s1[1] == s1[3]:
+                first_step_summary = (
+                    f"**Phân tích xác suất sinh:** Bước 1 chọn đúng Top-1 `{s1[1]}` (`{s1[2]:.2f}%`) | "
+                    f"Xác suất TB `{len(step_prob_rows)}` bước: `{avg_chosen_prob_pct:.1f}%`"
+                )
+            else:
+                first_step_summary = (
+                    f"**Phân tích xác suất sinh:** Bước 1 chọn `{s1[1]}` (`{s1[2]:.2f}%`), "
+                    f"Top-1 là `{s1[3]}` (`{s1[4]:.2f}%`) *(rút mẫu ngẫu nhiên)* | "
+                    f"Xác suất TB `{len(step_prob_rows)}` bước: `{avg_chosen_prob_pct:.1f}%`"
+                )
+        else:
+            first_step_summary = "**Phân tích xác suất sinh:** Chưa sinh token mới nào."
+
         metrics = evaluate_generated_texts([generated_text])
         num_tokens = len(clean_new_ids)
         tok_per_sec = float(num_tokens / elapsed_sec) if num_tokens > 0 else 0.0
         eos_tag = "Đã dừng tại <|endoftext|>" if stopped_by_eos else f"Đủ {num_tokens} tokens"
         rp_tag = "" if math.isclose(rep_pen, 1.0, abs_tol=1e-6) else f" | RP: {rep_pen:.2f}"
+        minp_tag = "" if resolved_min_p is None else f" | Min-p: {resolved_min_p:.2f}"
+        ngram_tag = "" if resolved_ngram < 2 else f" | No-Repeat: {resolved_ngram}-gram"
         status_msg = (
             f"Tốc độ: {tok_per_sec:.1f} tok/s ({elapsed_sec * 1000:.0f} ms) | "
-            f"{eos_tag}{rp_tag} | Distinct-1: {metrics['distinct_1']:.4f} | "
-            f"Distinct-2: {metrics['distinct_2']:.4f} | Rep-4: {metrics['rep_4']:.4f}"
+            f"{eos_tag}{rp_tag}{minp_tag}{ngram_tag} | P(TB): {avg_chosen_prob_pct:.1f}% | "
+            f"Distinct-1: {metrics['distinct_1']:.4f} | Distinct-2: {metrics['distinct_2']:.4f} | "
+            f"Rep-4: {metrics['rep_4']:.4f}"
         )
         return GenerationResult(
             available=True,
@@ -668,6 +1242,9 @@ class DemoEngine:
             distinct_2=float(metrics["distinct_2"]),
             rep_4=float(metrics["rep_4"]),
             status_message=status_msg,
+            step_prob_rows=step_prob_rows,
+            avg_chosen_prob_pct=round(avg_chosen_prob_pct, 2),
+            first_step_summary=first_step_summary,
         )
 
     def compare_models(
@@ -681,6 +1258,10 @@ class DemoEngine:
         seed: int = 42,
         apply_sft_template: bool = True,
         repetition_penalty: float = 1.0,
+        min_p: float = 0.0,
+        no_repeat_ngram_size: int = 0,
+        penalize_prompt: bool = False,
+        block_prompt_ngrams: bool = False,
     ) -> tuple[GenerationResult | None, GenerationResult | None]:
         """Thực thi sinh văn bản cho chế độ Trước SFT, Sau SFT hoặc So sánh song song."""
         if not prompt.strip():
@@ -700,6 +1281,10 @@ class DemoEngine:
                 seed=seed,
                 apply_sft_template=False,
                 repetition_penalty=repetition_penalty,
+                min_p=min_p,
+                no_repeat_ngram_size=no_repeat_ngram_size,
+                penalize_prompt=penalize_prompt,
+                block_prompt_ngrams=block_prompt_ngrams,
             )
             if run_pre
             else None
@@ -715,6 +1300,10 @@ class DemoEngine:
                 seed=seed,
                 apply_sft_template=apply_sft_template,
                 repetition_penalty=repetition_penalty,
+                min_p=min_p,
+                no_repeat_ngram_size=no_repeat_ngram_size,
+                penalize_prompt=penalize_prompt,
+                block_prompt_ngrams=block_prompt_ngrams,
             )
             if run_sft
             else None
@@ -731,6 +1320,13 @@ class DemoEngine:
         top_n: int = 10,
         apply_sft_template: bool = False,
         repetition_penalty: float = 1.0,
+        min_p: float = 0.0,
+        create_figure: bool = True,
+        no_repeat_ngram_size: int = 0,
+        penalize_prompt: bool = True,
+        prompt_ids_override: list[int] | None = None,
+        prompt_prefix_len: int | None = None,
+        block_prompt_ngrams: bool = False,
     ) -> NextTokenResult:
         """Tính phân phối Top-N token kế tiếp và vẽ biểu đồ xác suất ngang."""
         model, _ = self._select_model(model_kind)
@@ -741,14 +1337,20 @@ class DemoEngine:
             )
 
         norm_kind = "sft" if model is self.sft_model else "pretrain"
-        formatted_input = self._prepare_prompt_text(prompt, norm_kind, apply_sft_template)
-        prompt_ids = [int(tid) for tid in self.tokenizer.encode(formatted_input).ids]
+        if prompt_ids_override:
+            prompt_ids = [int(tid) for tid in prompt_ids_override]
+            formatted_input = self.tokenizer.decode(prompt_ids, skip_special_tokens=False)
+        else:
+            formatted_input = self._prepare_prompt_text(prompt, norm_kind, apply_sft_template)
+            prompt_ids = [int(tid) for tid in self.tokenizer.encode(formatted_input).ids]
         if not prompt_ids:
             raise ValueError("Không mã hóa được token nào từ văn bản đầu vào.")
 
         temp = float(temperature)
         resolved_k = int(top_k) if top_k is not None and int(top_k) > 0 else None
         resolved_p = None if temp <= 0.0 else float(top_p)
+        resolved_min_p = float(min_p) if float(min_p) > 0.0 and temp > 0.0 else None
+        resolved_ngram = max(0, int(no_repeat_ngram_size))
         rep_pen = float(repetition_penalty)
         requested_n = max(1, min(int(top_n), model.config.vocab_size))
 
@@ -760,6 +1362,11 @@ class DemoEngine:
             top_p=resolved_p,
             top_n=requested_n,
             repetition_penalty=rep_pen,
+            min_p=resolved_min_p,
+            no_repeat_ngram_size=resolved_ngram,
+            penalize_prompt=bool(penalize_prompt),
+            prompt_len=prompt_prefix_len,
+            block_prompt_ngrams=bool(block_prompt_ngrams),
         )
         top_probs = top_probs_t[0].detach().cpu().tolist()
         top_ids = top_ids_t[0].detach().cpu().tolist()
@@ -786,53 +1393,57 @@ class DemoEngine:
                 ]
             )
 
-        _configure_matplotlib()
-        fig_height = max(4.2, 0.42 * len(labels) + 1.5)
-        fig, axis = plt.subplots(figsize=(10.2, fig_height))
-        y_pos = np.arange(len(labels))
-        bar_color = PALETTE["sft"] if norm_kind == "sft" else PALETTE["pretrain"]
-        alphas = [max(0.32, 1.0 - 0.055 * idx_i) for idx_i in range(len(labels))]
+        fig: plt.Figure | None = None
+        if create_figure:
+            _configure_matplotlib()
+            fig_height = max(4.2, 0.42 * len(labels) + 1.5)
+            fig, axis = plt.subplots(figsize=(10.2, fig_height))
+            y_pos = np.arange(len(labels))
+            bar_color = PALETTE["sft"] if norm_kind == "sft" else PALETTE["pretrain"]
+            alphas = [max(0.32, 1.0 - 0.055 * idx_i) for idx_i in range(len(labels))]
 
-        bars = axis.barh(y_pos, probs_pct, color=bar_color, height=0.66, edgecolor="none")
-        for bar, alpha in zip(bars, alphas):
-            bar.set_alpha(alpha)
+            bars = axis.barh(y_pos, probs_pct, color=bar_color, height=0.66, edgecolor="none")
+            for bar, alpha in zip(bars, alphas):
+                bar.set_alpha(alpha)
 
-        max_pct = max(probs_pct) if probs_pct else 1.0
-        x_lim = min(108.0, max(12.0, max_pct * 1.24))
-        axis.set_xlim(0.0, x_lim)
-        axis.invert_yaxis()
-        axis.set_yticks(y_pos, labels, fontsize=9.5)
-        axis.set_xlabel("Xác suất Softmax (%)", fontsize=10, color=PALETTE["ink"])
-        rp_desc = "" if math.isclose(rep_pen, 1.0, abs_tol=1e-6) else f", rp={rep_pen:.2f}"
-        sampling_desc = (
-            f"Greedy, T=0.0{rp_desc}"
-            if temp <= 0.0
-            else f"T={temp:.2f}, k={resolved_k or 'tắt'}, p={resolved_p:.2f}{rp_desc}"
-        )
-        short_model = "Sau SFT" if norm_kind == "sft" else "Pre-train 20M"
-        axis.set_title(
-            f"Top-{requested_n} token tiếp theo — {short_model} ({sampling_desc})",
-            loc="left",
-            fontsize=10.5,
-            fontweight="bold",
-            color=PALETTE["ink"],
-            pad=10,
-        )
-        axis.grid(axis="x", linestyle="--", alpha=0.35, color="#94A3B8")
-        axis.spines["top"].set_visible(False)
-        axis.spines["right"].set_visible(False)
-
-        for y_val, pct_val in zip(y_pos, probs_pct):
-            axis.text(
-                pct_val + max_pct * 0.018,
-                y_val,
-                f"{pct_val:.2f}%",
-                va="center",
-                ha="left",
-                fontsize=8.8,
-                color=PALETTE["ink"],
+            max_pct = max(probs_pct) if probs_pct else 1.0
+            x_lim = min(108.0, max(12.0, max_pct * 1.24))
+            axis.set_xlim(0.0, x_lim)
+            axis.invert_yaxis()
+            axis.set_yticks(y_pos, labels, fontsize=9.5)
+            axis.set_xlabel("Xác suất Softmax (%)", fontsize=10, color=PALETTE["ink"])
+            rp_desc = "" if math.isclose(rep_pen, 1.0, abs_tol=1e-6) else f", rp={rep_pen:.2f}"
+            minp_desc = "" if resolved_min_p is None else f", min_p={resolved_min_p:.2f}"
+            ng_desc = "" if resolved_ngram < 2 else f", ng={resolved_ngram}"
+            sampling_desc = (
+                f"Greedy, T=0.0{rp_desc}{ng_desc}"
+                if temp <= 0.0
+                else f"T={temp:.2f}, k={resolved_k or 'tắt'}, p={resolved_p:.2f}{minp_desc}{rp_desc}{ng_desc}"
             )
-        fig.tight_layout()
+            short_model = "Sau SFT" if norm_kind == "sft" else "Pre-train 20M"
+            axis.set_title(
+                f"Top-{requested_n} token tiếp theo — {short_model} ({sampling_desc})",
+                loc="left",
+                fontsize=10.5,
+                fontweight="bold",
+                color=PALETTE["ink"],
+                pad=10,
+            )
+            axis.grid(axis="x", linestyle="--", alpha=0.35, color="#94A3B8")
+            axis.spines["top"].set_visible(False)
+            axis.spines["right"].set_visible(False)
+
+            for y_val, pct_val in zip(y_pos, probs_pct):
+                axis.text(
+                    pct_val + max_pct * 0.018,
+                    y_val,
+                    f"{pct_val:.2f}%",
+                    va="center",
+                    ha="left",
+                    fontsize=8.8,
+                    color=PALETTE["ink"],
+                )
+            fig.tight_layout()
 
         # Tính tổng khối lượng xác suất Top-N, giải thích đuôi 0.00% và gợi ý nối Top-1
         top1_id = int(top_ids[0])
@@ -846,11 +1457,16 @@ class DemoEngine:
             else ""
         )
 
-        if top1_id == self.eos_token_id:
-            next_prompt = prompt.strip()
+        stopped_by_eos = top1_id == self.eos_token_id
+        if stopped_by_eos:
+            next_prompt = formatted_input
             eos_note = " — Top-1 là token kết thúc `<|endoftext|>`"
         else:
-            keep_sft_tokens = apply_sft_template and norm_kind == "sft"
+            keep_sft_tokens = (
+                "<|user|>" in formatted_input
+                or "<|assistant|>" in formatted_input
+                or (apply_sft_template and norm_kind == "sft")
+            )
             next_prompt = self.tokenizer.decode(
                 [*prompt_ids, top1_id], skip_special_tokens=not keep_sft_tokens
             )
@@ -865,23 +1481,70 @@ class DemoEngine:
                     f"token Top-1 nên `{zero_tail_count}` hạng còn lại có xác suất `0.00%`. "
                     f"Bấm **Softmax gốc (T=0.8, p=1.0)** để quan sát phân phối đầy đủ."
                 )
-            elif resolved_k is not None or (resolved_p is not None and resolved_p < 1.0):
+            elif (
+                resolved_k is not None
+                or resolved_min_p is not None
+                or (resolved_p is not None and resolved_p < 1.0)
+            ):
                 active_filters: list[str] = []
                 if resolved_k is not None:
                     active_filters.append(f"`Top-k={resolved_k}`")
+                if resolved_min_p is not None:
+                    active_filters.append(f"`Min-p={resolved_min_p:.2f}`")
                 if resolved_p is not None and resolved_p < 1.0:
                     active_filters.append(f"`Top-p={resolved_p:.2f}`")
                 filter_desc = " + ".join(active_filters)
                 tail_note = (
                     f"\n\n> **Giải thích:** Bộ lọc {filter_desc} đã cắt `{zero_tail_count}` ứng viên đuôi "
                     f"khỏi tập lấy mẫu nên các hạng đó hiển thị `0.00%`. Hãy đặt `Top-p = 1.0`, "
-                    f"`Top-k = 0` hoặc bấm **Softmax gốc (T=0.8, p=1.0)** để xem phân phối chưa lọc."
+                    f"`Top-k = 0`, `Min-p = 0.0` hoặc bấm **Softmax gốc (T=0.8, p=1.0)** để xem phân phối chưa lọc."
                 )
+
+        has_special_glyphs = any(
+            any(sym in str(r[1]) for sym in ("↵", "·", "<|endoftext|>"))
+            for r in rows
+        )
+        legend_note = (
+            "\n\n*(Ký hiệu: `↵` = xuống dòng, `·` = khoảng trắng đầu từ, "
+            "`<|endoftext|>` = kết thúc câu)*"
+            if has_special_glyphs
+            else ""
+        )
+
+        punct_or_ctrl = {
+            "↵",
+            "<|endoftext|>",
+            "?",
+            ".",
+            ",",
+            '"',
+            "'",
+            "·(",
+            "”",
+            '".',
+            '",',
+            "...",
+        }
+        diag_note = ""
+        if (
+            norm_kind == "pretrain"
+            and (prompt.strip().endswith("?") or apply_sft_template)
+            and top1_tok in punct_or_ctrl
+        ):
+            diag_note = (
+                "\n\n> **Gợi ý chẩn đoán:** Mô hình *Trước SFT (Pre-train 20M)* được huấn luyện "
+                "để viết tiếp văn bản Wikipedia (nên sau dấu `?` thường dự đoán xuống dòng `↵` hoặc "
+                "`<|endoftext|>`). Để soi xác suất câu trả lời, hãy bật **Auto-Tune** (hoặc chuyển sang "
+                "**Sau SFT + Bọc khuôn SFT**), hoặc nhập câu bỏ lửng như "
+                "`\"Sông dài nhất ở Việt Nam là sông\"` khi kiểm tra *Trước SFT*."
+            )
 
         summary_md = (
             f"**Ngữ cảnh hiện tại:** `{used_len}` token{trunc_note} | "
             f"**Token Top-1:** `{top1_tok}` (`{top1_prob:.2f}%`){eos_note} | "
             f"**Tổng xác suất Top-{requested_n}:** `{sum_top_n:.2f}%`"
+            f"{legend_note}"
+            f"{diag_note}"
             f"{tail_note}"
         )
         return NextTokenResult(
@@ -889,6 +1552,11 @@ class DemoEngine:
             rows=rows,
             summary_markdown=summary_md,
             next_prompt_text=next_prompt,
+            prompt_ids=prompt_ids,
+            top1_id=top1_id,
+            top1_label=str(top1_tok),
+            top1_prob_pct=round(float(top1_prob), 2),
+            stopped_by_eos=stopped_by_eos,
         )
 
     def analyze_attention(
@@ -1138,6 +1806,21 @@ CUSTOM_CSS = """
     word-break: break-word;
     overflow-wrap: anywhere;
 }
+.mgpt-auto-banner {
+    background: #F0FDFA;
+    border: 1px solid #99F6E4;
+    border-left: 4px solid #0F766E;
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin: 4px 0 10px 0;
+    font-size: 0.86rem;
+    color: #0F172A;
+}
+.mgpt-footnote {
+    font-size: 0.82rem;
+    color: #475569;
+    margin-top: 8px;
+}
 .gradio-slider [data-testid="block-info"] {
     word-break: keep-all;
 }
@@ -1163,6 +1846,12 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
         str(engine.prompts_catalog[0]["prompt"])
         if engine.prompts_catalog
         else "Ngày xửa ngày xưa, ở một ngôi làng nhỏ ven sông có"
+    )
+    initial_profile = recommend_decoding_profile(default_prompt, engine.prompts_catalog)
+    initial_prob_cfg = recommend_prob_config(
+        default_prompt,
+        engine.prompts_catalog,
+        sft_available=engine.sft_model is not None,
     )
     default_attn_sentence = DEFAULT_ATTENTION_SENTENCES[0]
     max_layers = max(1, engine.pretrain_model.config.n_layer)
@@ -1192,7 +1881,7 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
             elem_id="mgpt-status-bar",
         )
 
-        with gr.Tabs(overflow_behavior="wrap"):
+        with gr.Tabs(overflow_behavior="wrap") as tabs:
             # ==============================================================
             # TAB 1: SINH VĂN BẢN & SO SÁNH TRƯỚC / SAU SFT
             # ==============================================================
@@ -1214,7 +1903,8 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                         )
                         prompt_inspector_md = gr.Markdown(
                             value=engine.inspect_prompt_tokens(
-                                default_prompt, apply_sft_template=True
+                                default_prompt,
+                                apply_sft_template=initial_profile.apply_sft_template,
                             ),
                             elem_classes=["mgpt-token-inspector"],
                         )
@@ -1223,72 +1913,26 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                             value=MODE_BOTH,
                             label="Chế độ chạy mô hình",
                         )
+                        send_to_tab2_btn = gr.Button(
+                            "Chuyển câu này sang Tab 2 soi xác suất",
+                            variant="secondary",
+                            size="sm",
+                        )
                     with gr.Column(scale=5):
-                        gr.Markdown("**Thiết lập giải mã (Sampling)**")
-                        with gr.Row():
-                            preset_balanced_btn = gr.Button(
-                                "Cân bằng (T=0.8, p=0.9)", size="sm"
-                            )
-                            preset_anti_repeat_btn = gr.Button(
-                                "Chống lặp (rp=1.15)", size="sm"
-                            )
-                        with gr.Row():
-                            preset_greedy_btn = gr.Button("Greedy (T=0.0)", size="sm")
-                            preset_diverse_btn = gr.Button(
-                                "Đa dạng (T=1.0, p=0.95)", size="sm"
-                            )
-                        with gr.Row():
-                            temp_slider = gr.Slider(
-                                minimum=0.0,
-                                maximum=1.5,
-                                step=0.05,
-                                value=0.8,
-                                min_width=110,
-                                label="Temperature (0.0: Greedy)",
-                            )
-                            rep_penalty_slider = gr.Slider(
-                                minimum=1.0,
-                                maximum=1.5,
-                                step=0.05,
-                                value=1.0,
-                                min_width=110,
-                                label="Repetition Penalty (1.0: tắt)",
-                            )
-                        with gr.Row():
-                            topk_slider = gr.Slider(
-                                minimum=0,
-                                maximum=200,
-                                step=5,
-                                value=0,
-                                min_width=110,
-                                label="Top-k (0: tắt)",
-                            )
-                            topp_slider = gr.Slider(
-                                minimum=0.1,
-                                maximum=1.0,
-                                step=0.05,
-                                value=0.9,
-                                min_width=110,
-                                label="Nucleus Top-p",
-                            )
-                        with gr.Row():
-                            max_tokens_slider = gr.Slider(
-                                minimum=8,
-                                maximum=200,
-                                step=4,
-                                value=80,
-                                min_width=110,
-                                label="Max New Tokens",
-                            )
-                            seed_input = gr.Number(
-                                value=42,
-                                precision=0,
-                                min_width=110,
-                                label="Seed tái lập",
-                            )
-                        apply_sft_chk = gr.Checkbox(
+                        gr.Markdown("**Tối ưu giải mã & Phong cách tự động**")
+                        decoding_style_dropdown = gr.Dropdown(
+                            choices=STYLE_CHOICES,
+                            value=STYLE_AUTO,
+                            label="Phong cách tự chọn tham số (không cần chỉnh tay)",
+                            allow_custom_value=False,
+                        )
+                        auto_tune_chk = gr.Checkbox(
                             value=True,
-                            label="Bọc prompt theo khuôn <|user|>...<|assistant|> cho mô hình Sau SFT",
+                            label="Tự động điều chỉnh tham số theo câu hỏi (Auto-Tune)",
+                        )
+                        auto_tune_md = gr.Markdown(
+                            value=format_auto_tune_markdown(initial_profile, True, STYLE_AUTO),
+                            elem_classes=["mgpt-auto-banner"],
                         )
                         with gr.Row():
                             generate_btn = gr.Button(
@@ -1299,6 +1943,92 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                                 variant="secondary",
                                 size="lg",
                                 scale=2,
+                            )
+                        with gr.Accordion(
+                            "Cấu hình giải mã thủ công (Nâng cao)",
+                            open=False,
+                        ):
+                            with gr.Row():
+                                preset_balanced_btn = gr.Button(
+                                    "Cân bằng (T=0.8, p=0.9)", size="sm"
+                                )
+                                preset_anti_repeat_btn = gr.Button(
+                                    "Chống lặp (rp=1.15)", size="sm"
+                                )
+                            with gr.Row():
+                                preset_greedy_btn = gr.Button("Greedy (T=0.0)", size="sm")
+                                preset_diverse_btn = gr.Button(
+                                    "Đa dạng (T=1.0, p=0.95)", size="sm"
+                                )
+                            with gr.Row():
+                                temp_slider = gr.Slider(
+                                    minimum=0.0,
+                                    maximum=1.5,
+                                    step=0.05,
+                                    value=initial_profile.temperature,
+                                    min_width=110,
+                                    label="Temperature (0.0: Greedy)",
+                                )
+                                rep_penalty_slider = gr.Slider(
+                                    minimum=1.0,
+                                    maximum=1.5,
+                                    step=0.05,
+                                    value=initial_profile.repetition_penalty,
+                                    min_width=110,
+                                    label="Repetition Penalty (1.0: tắt)",
+                                )
+                            with gr.Row():
+                                topk_slider = gr.Slider(
+                                    minimum=0,
+                                    maximum=200,
+                                    step=5,
+                                    value=initial_profile.top_k,
+                                    min_width=110,
+                                    label="Top-k (0: tắt)",
+                                )
+                                topp_slider = gr.Slider(
+                                    minimum=0.1,
+                                    maximum=1.0,
+                                    step=0.05,
+                                    value=initial_profile.top_p,
+                                    min_width=110,
+                                    label="Nucleus Top-p",
+                                )
+                            with gr.Row():
+                                minp_slider = gr.Slider(
+                                    minimum=0.0,
+                                    maximum=0.30,
+                                    step=0.01,
+                                    value=initial_profile.min_p,
+                                    min_width=110,
+                                    label="Min-p (0.0: tắt)",
+                                )
+                                ngram_slider = gr.Slider(
+                                    minimum=0,
+                                    maximum=5,
+                                    step=1,
+                                    value=initial_profile.no_repeat_ngram_size,
+                                    min_width=110,
+                                    label="Chặn lặp N-gram (0: tắt)",
+                                )
+                            with gr.Row():
+                                max_tokens_slider = gr.Slider(
+                                    minimum=8,
+                                    maximum=200,
+                                    step=4,
+                                    value=initial_profile.max_new_tokens,
+                                    min_width=110,
+                                    label="Max New Tokens",
+                                )
+                                seed_input = gr.Number(
+                                    value=42,
+                                    precision=0,
+                                    min_width=110,
+                                    label="Seed tái lập",
+                                )
+                            apply_sft_chk = gr.Checkbox(
+                                value=initial_profile.apply_sft_template,
+                                label="Bọc prompt theo khuôn <|user|>...<|assistant|> cho mô hình Sau SFT",
                             )
 
                 with gr.Row():
@@ -1311,6 +2041,10 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                         )
                         pre_metrics = gr.Markdown(
                             value="Chưa chạy sinh văn bản.",
+                            elem_classes=["mgpt-metrics-note"],
+                        )
+                        pre_prob_note = gr.Markdown(
+                            value="**Phân tích xác suất sinh:** Chưa có dữ liệu.",
                             elem_classes=["mgpt-metrics-note"],
                         )
                     with gr.Column(elem_classes=["mgpt-col-sft"]):
@@ -1333,11 +2067,47 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                             ),
                             elem_classes=["mgpt-metrics-note"],
                         )
+                        sft_prob_note = gr.Markdown(
+                            value="**Phân tích xác suất sinh:** Chưa có dữ liệu.",
+                            elem_classes=["mgpt-metrics-note"],
+                        )
+                with (
+                    gr.Accordion(
+                        "Phân tích xác suất từng token đã sinh (Tab 1)",
+                        open=False,
+                    ),
+                    gr.Row(),
+                ):
+                        pre_prob_table = gr.Dataframe(
+                            headers=["Bước", "Token sinh", "P(chọn) %", "Ứng viên Top-1", "P(Top-1) %"],
+                            datatype=["number", "str", "number", "str", "number"],
+                            interactive=False,
+                            wrap=True,
+                            label="Xác suất từng bước — Trước SFT",
+                        )
+                        sft_prob_table = gr.Dataframe(
+                            headers=["Bước", "Token sinh", "P(chọn) %", "Ứng viên Top-1", "P(Top-1) %"],
+                            datatype=["number", "str", "number", "str", "number"],
+                            interactive=False,
+                            wrap=True,
+                            label="Xác suất từng bước — Sau SFT",
+                        )
+                gr.Markdown(
+                    value=(
+                        "> **Minh bạch mô hình (Zero-Fabrication):** Chế độ *Auto-Tune* chỉ tối ưu "
+                        "tham số giải mã PyTorch (`Temperature`, `Min-p`, `Top-k`, `Top-p`, "
+                        "`Repetition Penalty` trên phần mới sinh, `No-Repeat N-gram`, `Khuôn SFT`), "
+                        "tuyệt đối không gắn câu trả lời mẫu. Độ chính xác sự kiện hiếm vẫn bị "
+                        "giới hạn tự nhiên bởi dung lượng `20.55M` tham số của mô hình."
+                    ),
+                    elem_classes=["mgpt-footnote"],
+                )
 
             # ==============================================================
             # TAB 2: PHÂN PHỐI XÁC SUẤT TOKEN TIẾP THEO (TOP-10)
             # ==============================================================
             with gr.Tab("2. Xác suất Token Tiếp theo", id="tab_probs"):
+                prob_step_state = gr.State(value={})
                 with gr.Row():
                     with gr.Column(scale=5):
                         prob_prompt_dropdown = gr.Dropdown(
@@ -1355,81 +2125,132 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
                         )
                         prob_inspector_md = gr.Markdown(
                             value=engine.inspect_prompt_tokens(
-                                default_prompt, apply_sft_template=False
+                                default_prompt,
+                                apply_sft_template=initial_prob_cfg.apply_sft_template,
+                                model_kind=initial_prob_cfg.model_choice,
                             ),
                             elem_classes=["mgpt-token-inspector"],
                         )
                         prob_model_radio = gr.Radio(
                             choices=[MODE_PRETRAIN, MODE_SFT],
-                            value=MODE_PRETRAIN,
+                            value=initial_prob_cfg.model_choice,
                             label="Mô hình phân tích",
                         )
                         prob_sft_chk = gr.Checkbox(
-                            value=False,
+                            value=initial_prob_cfg.apply_sft_template,
                             label="Bọc khuôn SFT (<|user|>/<|assistant|>)",
                         )
                     with gr.Column(scale=5):
-                        gr.Markdown("**Thiết lập phân phối xác suất**")
-                        with gr.Row():
-                            prob_preset_raw_btn = gr.Button(
-                                "Softmax gốc (T=0.8, p=1.0)", size="sm"
-                            )
-                            prob_preset_nucleus_btn = gr.Button(
-                                "Lọc Nucleus (T=0.8, p=0.9)", size="sm"
-                            )
-                            prob_preset_greedy_btn = gr.Button(
-                                "Greedy (T=0.0)", size="sm"
-                            )
-                        with gr.Row():
-                            prob_temp_slider = gr.Slider(
-                                minimum=0.0,
-                                maximum=1.5,
-                                step=0.05,
-                                value=0.8,
-                                min_width=110,
-                                label="Temperature",
-                            )
-                            prob_rep_penalty_slider = gr.Slider(
-                                minimum=1.0,
-                                maximum=1.5,
-                                step=0.05,
-                                value=1.0,
-                                min_width=110,
-                                label="Repetition Penalty (1.0: tắt)",
-                            )
-                        with gr.Row():
-                            prob_topk_slider = gr.Slider(
-                                minimum=0,
-                                maximum=200,
-                                step=5,
-                                value=0,
-                                min_width=110,
-                                label="Top-k (0: tắt)",
-                            )
-                            prob_topp_slider = gr.Slider(
-                                minimum=0.1,
-                                maximum=1.0,
-                                step=0.05,
-                                value=1.0,
-                                min_width=110,
-                                label="Top-p (1.0: tắt lọc)",
-                            )
-                        prob_topn_slider = gr.Slider(
-                            minimum=5,
-                            maximum=20,
-                            step=1,
-                            value=10,
-                            min_width=110,
-                            label="Số ứng viên Top-N",
+                        gr.Markdown("**Tối ưu tự động & Phân phối xác suất**")
+                        prob_auto_tune_chk = gr.Checkbox(
+                            value=True,
+                            label="Tự động chọn mô hình & tham số tối ưu (Auto-Tune)",
+                        )
+                        prob_auto_tune_md = gr.Markdown(
+                            value=format_prob_auto_tune_markdown(initial_prob_cfg, True),
+                            elem_classes=["mgpt-auto-banner"],
                         )
                         with gr.Row():
                             analyze_prob_btn = gr.Button(
-                                "Phân tích xác suất", variant="primary"
+                                "Phân tích xác suất", variant="primary", size="lg"
                             )
                             step_top1_btn = gr.Button(
-                                "Nối token Top-1 và phân tích tiếp", variant="secondary"
+                                "Nối token Top-1 và phân tích tiếp",
+                                variant="secondary",
+                                size="lg",
+                            )
+                        with gr.Row():
+                            undo_step_btn = gr.Button(
+                                "Lùi 1 bước (Undo)", size="sm"
+                            )
+                            reset_step_btn = gr.Button(
+                                "Đặt lại câu gốc (Reset)", size="sm"
+                            )
+                        with gr.Accordion(
+                            "Cấu hình phân phối thủ công (Nâng cao)",
+                            open=False,
+                        ):
+                            with gr.Row():
+                                prob_preset_raw_btn = gr.Button(
+                                    "Softmax gốc (T=0.8, p=1.0)", size="sm"
+                                )
+                                prob_preset_nucleus_btn = gr.Button(
+                                    "Lọc Nucleus (T=0.8, p=0.9)", size="sm"
+                                )
+                                prob_preset_greedy_btn = gr.Button(
+                                    "Greedy (T=0.0)", size="sm"
+                                )
+                            with gr.Row():
+                                prob_temp_slider = gr.Slider(
+                                    minimum=0.0,
+                                    maximum=1.5,
+                                    step=0.05,
+                                    value=initial_prob_cfg.temperature,
+                                    min_width=110,
+                                    label="Temperature",
+                                )
+                                prob_rep_penalty_slider = gr.Slider(
+                                    minimum=1.0,
+                                    maximum=1.5,
+                                    step=0.05,
+                                    value=initial_prob_cfg.repetition_penalty,
+                                    min_width=110,
+                                    label="Repetition Penalty (1.0: tắt)",
+                                )
+                            with gr.Row():
+                                prob_topk_slider = gr.Slider(
+                                    minimum=0,
+                                    maximum=200,
+                                    step=5,
+                                    value=initial_prob_cfg.top_k,
+                                    min_width=110,
+                                    label="Top-k (0: tắt)",
+                                )
+                                prob_topp_slider = gr.Slider(
+                                    minimum=0.1,
+                                    maximum=1.0,
+                                    step=0.05,
+                                    value=initial_prob_cfg.top_p,
+                                    min_width=110,
+                                    label="Top-p (1.0: tắt lọc)",
+                                )
+                            with gr.Row():
+                                prob_minp_slider = gr.Slider(
+                                    minimum=0.0,
+                                    maximum=0.30,
+                                    step=0.01,
+                                    value=initial_prob_cfg.min_p,
+                                    min_width=110,
+                                    label="Min-p (0.0: tắt)",
+                                )
+                                prob_ngram_slider = gr.Slider(
+                                    minimum=0,
+                                    maximum=5,
+                                    step=1,
+                                    value=initial_prob_cfg.no_repeat_ngram_size,
+                                    min_width=110,
+                                    label="Chặn lặp N-gram khi nối (0: tắt)",
+                                )
+                            prob_topn_slider = gr.Slider(
+                                minimum=5,
+                                maximum=20,
+                                step=1,
+                                value=10,
+                                min_width=110,
+                                label="Số ứng viên Top-N",
                             )
 
+                prob_trace_md = gr.Markdown(
+                    value=format_prob_trace_markdown(
+                        engine.tokenizer,
+                        default_prompt,
+                        [],
+                        [],
+                        engine.eos_token_id,
+                        False,
+                    ),
+                    elem_classes=["mgpt-token-inspector"],
+                )
                 prob_summary_md = gr.Markdown(
                     value="Bấm **Phân tích xác suất** để hiển thị Top-10 token ứng viên kế tiếp."
                 )
@@ -1561,43 +2382,225 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
         # ==============================================================
         # GẮN SỰ KIỆN TƯƠNG TÁC
         # ==============================================================
+        tab1_sync_controls = [
+            temp_slider,
+            topk_slider,
+            topp_slider,
+            minp_slider,
+            rep_penalty_slider,
+            ngram_slider,
+            max_tokens_slider,
+            apply_sft_chk,
+        ]
+
+        def _tab1_effective_profile(
+            prompt: str, auto_tune: bool, style: str
+        ) -> tuple[bool, AutoDecodeProfile]:
+            effective_auto = bool(auto_tune) and style != STYLE_MANUAL
+            profile = resolve_decoding_profile(
+                prompt,
+                style=style if effective_auto else STYLE_AUTO,
+                catalog=engine.prompts_catalog,
+            )
+            return effective_auto, profile
+
         def _on_select_eval_prompt(
-            choice: str, apply_sft_template: bool
-        ) -> tuple[str, str]:
+            choice: str, auto_tune: bool, style: str, manual_sft: bool
+        ) -> tuple[Any, ...]:
             text = extract_prompt_text(choice, engine.prompts_catalog)
-            return text, engine.inspect_prompt_tokens(text, bool(apply_sft_template))
+            effective_auto, profile = _tab1_effective_profile(text, auto_tune, style)
+            use_sft = profile.apply_sft_template if effective_auto else bool(manual_sft)
+            inspector = engine.inspect_prompt_tokens(text, use_sft)
+            auto_md = format_auto_tune_markdown(profile, effective_auto, style)
+            if effective_auto:
+                return (
+                    text,
+                    inspector,
+                    auto_md,
+                    profile.temperature,
+                    profile.top_k,
+                    profile.top_p,
+                    profile.min_p,
+                    profile.repetition_penalty,
+                    profile.no_repeat_ngram_size,
+                    profile.max_new_tokens,
+                    profile.apply_sft_template,
+                )
+            unchanged = gr.update()
+            return (text, inspector, auto_md, *((unchanged,) * len(tab1_sync_controls)))
+
+        def _on_prompt_box_change(
+            text: str, auto_tune: bool, style: str, manual_sft: bool
+        ) -> tuple[str, str]:
+            effective_auto, profile = _tab1_effective_profile(text, auto_tune, style)
+            use_sft = profile.apply_sft_template if effective_auto else bool(manual_sft)
+            return (
+                engine.inspect_prompt_tokens(text, use_sft),
+                format_auto_tune_markdown(profile, effective_auto, style),
+            )
+
+        def _on_select_decoding_style(
+            style: str, text: str, manual_sft: bool
+        ) -> tuple[Any, ...]:
+            effective_auto = style != STYLE_MANUAL
+            profile = resolve_decoding_profile(text, style=style, catalog=engine.prompts_catalog)
+            auto_md = format_auto_tune_markdown(profile, effective_auto, style)
+            if effective_auto:
+                return (
+                    True,
+                    engine.inspect_prompt_tokens(text, profile.apply_sft_template),
+                    auto_md,
+                    profile.temperature,
+                    profile.top_k,
+                    profile.top_p,
+                    profile.min_p,
+                    profile.repetition_penalty,
+                    profile.no_repeat_ngram_size,
+                    profile.max_new_tokens,
+                    profile.apply_sft_template,
+                )
+            unchanged = gr.update()
+            return (
+                False,
+                engine.inspect_prompt_tokens(text, bool(manual_sft)),
+                auto_md,
+                *((unchanged,) * len(tab1_sync_controls)),
+            )
+
+        def _on_toggle_auto_tune(
+            auto_tune: bool, text: str, manual_sft: bool
+        ) -> tuple[Any, ...]:
+            use_auto = bool(auto_tune)
+            next_style = STYLE_AUTO if use_auto else STYLE_MANUAL
+            profile = resolve_decoding_profile(text, style=next_style, catalog=engine.prompts_catalog)
+            auto_md = format_auto_tune_markdown(profile, use_auto, next_style)
+            if use_auto:
+                return (
+                    next_style,
+                    engine.inspect_prompt_tokens(text, profile.apply_sft_template),
+                    auto_md,
+                    profile.temperature,
+                    profile.top_k,
+                    profile.top_p,
+                    profile.min_p,
+                    profile.repetition_penalty,
+                    profile.no_repeat_ngram_size,
+                    profile.max_new_tokens,
+                    profile.apply_sft_template,
+                )
+            unchanged = gr.update()
+            return (
+                next_style,
+                engine.inspect_prompt_tokens(text, bool(manual_sft)),
+                auto_md,
+                *((unchanged,) * len(tab1_sync_controls)),
+            )
+
+        def _on_click_manual_preset(
+            preset_name: str, prompt_text: str
+        ) -> tuple[Any, ...]:
+            temp, topk, topp, rep_pen = _apply_preset_config(preset_name)
+            profile = recommend_decoding_profile(prompt_text, engine.prompts_catalog)
+            return (
+                STYLE_MANUAL,
+                False,
+                format_auto_tune_markdown(profile, False, STYLE_MANUAL),
+                temp,
+                topk,
+                topp,
+                0.0,
+                rep_pen,
+                0,
+            )
 
         prompt_dropdown.change(
             fn=_on_select_eval_prompt,
-            inputs=[prompt_dropdown, apply_sft_chk],
-            outputs=[prompt_box, prompt_inspector_md],
+            inputs=[prompt_dropdown, auto_tune_chk, decoding_style_dropdown, apply_sft_chk],
+            outputs=[prompt_box, prompt_inspector_md, auto_tune_md, *tab1_sync_controls],
         )
         prompt_box.change(
-            fn=lambda text, sft_flag: engine.inspect_prompt_tokens(text, bool(sft_flag)),
-            inputs=[prompt_box, apply_sft_chk],
-            outputs=[prompt_inspector_md],
+            fn=_on_prompt_box_change,
+            inputs=[prompt_box, auto_tune_chk, decoding_style_dropdown, apply_sft_chk],
+            outputs=[prompt_inspector_md, auto_tune_md],
         )
-        apply_sft_chk.change(
-            fn=lambda text, sft_flag: engine.inspect_prompt_tokens(text, bool(sft_flag)),
+        apply_sft_chk.input(
+            fn=lambda text, sft_flag: (
+                STYLE_MANUAL,
+                False,
+                engine.inspect_prompt_tokens(text, bool(sft_flag)),
+                format_auto_tune_markdown(
+                    recommend_decoding_profile(text, engine.prompts_catalog),
+                    False,
+                    STYLE_MANUAL,
+                ),
+            ),
             inputs=[prompt_box, apply_sft_chk],
-            outputs=[prompt_inspector_md],
+            outputs=[decoding_style_dropdown, auto_tune_chk, prompt_inspector_md, auto_tune_md],
+        )
+        decoding_style_dropdown.change(
+            fn=_on_select_decoding_style,
+            inputs=[decoding_style_dropdown, prompt_box, apply_sft_chk],
+            outputs=[auto_tune_chk, prompt_inspector_md, auto_tune_md, *tab1_sync_controls],
+        )
+        auto_tune_chk.input(
+            fn=_on_toggle_auto_tune,
+            inputs=[auto_tune_chk, prompt_box, apply_sft_chk],
+            outputs=[decoding_style_dropdown, prompt_inspector_md, auto_tune_md, *tab1_sync_controls],
         )
 
+        def _on_tab1_manual_slider_input(text: str) -> tuple[str, bool, str]:
+            profile = recommend_decoding_profile(text, engine.prompts_catalog)
+            return (
+                STYLE_MANUAL,
+                False,
+                format_auto_tune_markdown(profile, False, STYLE_MANUAL),
+            )
+
+        for _tab1_slider in (
+            temp_slider,
+            topk_slider,
+            topp_slider,
+            minp_slider,
+            rep_penalty_slider,
+            ngram_slider,
+            max_tokens_slider,
+        ):
+            _tab1_slider.input(
+                fn=_on_tab1_manual_slider_input,
+                inputs=[prompt_box],
+                outputs=[decoding_style_dropdown, auto_tune_chk, auto_tune_md],
+            )
+
+        preset_outputs = [
+            decoding_style_dropdown,
+            auto_tune_chk,
+            auto_tune_md,
+            temp_slider,
+            topk_slider,
+            topp_slider,
+            minp_slider,
+            rep_penalty_slider,
+            ngram_slider,
+        ]
         preset_balanced_btn.click(
-            fn=lambda: _apply_preset_config("balanced"),
-            outputs=[temp_slider, topk_slider, topp_slider, rep_penalty_slider],
+            fn=lambda p: _on_click_manual_preset("balanced", p),
+            inputs=[prompt_box],
+            outputs=preset_outputs,
         )
         preset_anti_repeat_btn.click(
-            fn=lambda: _apply_preset_config("anti_repeat"),
-            outputs=[temp_slider, topk_slider, topp_slider, rep_penalty_slider],
+            fn=lambda p: _on_click_manual_preset("anti_repeat", p),
+            inputs=[prompt_box],
+            outputs=preset_outputs,
         )
         preset_greedy_btn.click(
-            fn=lambda: _apply_preset_config("greedy"),
-            outputs=[temp_slider, topk_slider, topp_slider, rep_penalty_slider],
+            fn=lambda p: _on_click_manual_preset("greedy", p),
+            inputs=[prompt_box],
+            outputs=preset_outputs,
         )
         preset_diverse_btn.click(
-            fn=lambda: _apply_preset_config("diverse"),
-            outputs=[temp_slider, topk_slider, topp_slider, rep_penalty_slider],
+            fn=lambda p: _on_click_manual_preset("diverse", p),
+            inputs=[prompt_box],
+            outputs=preset_outputs,
         )
         random_seed_btn.click(
             fn=lambda: random.randint(1, 99999),
@@ -1607,224 +2610,1050 @@ def build_demo(engine: DemoEngine) -> gr.Blocks:
         def _on_generate(
             mode: str,
             prompt: str,
+            auto_tune: bool,
+            style: str,
             max_new_tokens: float,
             temperature: float,
             top_k: float,
             top_p: float,
+            min_p: float,
             seed: float | None,
             apply_sft_template: bool,
             repetition_penalty: float,
-        ) -> tuple[str, str, str, str]:
+            no_repeat_ngram_size: float,
+        ) -> tuple[Any, ...]:
+            effective_auto, profile = _tab1_effective_profile(prompt, auto_tune, style)
+            if effective_auto:
+                eff_max_new = profile.max_new_tokens
+                eff_temp = profile.temperature
+                eff_topk = profile.top_k
+                eff_topp = profile.top_p
+                eff_minp = profile.min_p
+                eff_rp = profile.repetition_penalty
+                eff_ngram = profile.no_repeat_ngram_size
+                eff_sft = profile.apply_sft_template
+                eff_penalize_prompt = profile.penalize_prompt
+                eff_block_prompt_ngrams = profile.block_prompt_ngrams
+            else:
+                eff_max_new = int(max_new_tokens)
+                eff_temp = float(temperature)
+                eff_topk = int(top_k)
+                eff_topp = float(top_p)
+                eff_minp = float(min_p)
+                eff_rp = float(repetition_penalty)
+                eff_ngram = int(no_repeat_ngram_size)
+                eff_sft = bool(apply_sft_template)
+                eff_penalize_prompt = False
+                eff_block_prompt_ngrams = not eff_sft
+
+            auto_md = format_auto_tune_markdown(profile, effective_auto, style)
+            inspector = engine.inspect_prompt_tokens(prompt, eff_sft)
+
             try:
                 pre_res, sft_res = engine.compare_models(
                     mode=mode,
                     prompt=prompt,
-                    max_new_tokens=int(max_new_tokens),
-                    temperature=float(temperature),
-                    top_k=int(top_k),
-                    top_p=float(top_p),
+                    max_new_tokens=eff_max_new,
+                    temperature=eff_temp,
+                    top_k=eff_topk,
+                    top_p=eff_topp,
                     seed=int(seed) if seed is not None else 42,
-                    apply_sft_template=bool(apply_sft_template),
-                    repetition_penalty=float(repetition_penalty),
+                    apply_sft_template=eff_sft,
+                    repetition_penalty=eff_rp,
+                    min_p=eff_minp,
+                    no_repeat_ngram_size=eff_ngram,
+                    penalize_prompt=eff_penalize_prompt,
+                    block_prompt_ngrams=eff_block_prompt_ngrams,
                 )
             except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
                 err_msg = f"Lỗi đầu vào: {exc}"
-                return "", err_msg, "", err_msg
+                unchanged = gr.update()
+                return (
+                    "",
+                    err_msg,
+                    "**Phân tích xác suất sinh:** Chưa có dữ liệu.",
+                    [],
+                    "",
+                    err_msg,
+                    "**Phân tích xác suất sinh:** Chưa có dữ liệu.",
+                    [],
+                    inspector,
+                    auto_md,
+                    *((unchanged,) * len(tab1_sync_controls)),
+                )
 
             if pre_res is None:
                 pre_text = "Đang ẩn theo chế độ chỉ chạy Sau SFT."
                 pre_meta = "Chọn 'Trước SFT' hoặc 'So sánh song song' để chạy mô hình Pre-train."
+                pre_prob_summary = "**Phân tích xác suất sinh:** Đang ẩn."
+                pre_prob_rows: list[list[Any]] = []
             else:
                 pre_text = pre_res.generated_text
                 pre_meta = pre_res.status_message
+                pre_prob_summary = pre_res.first_step_summary
+                pre_prob_rows = pre_res.step_prob_rows
 
             if sft_res is None:
                 sft_text = "Đang ẩn theo chế độ chỉ chạy Trước SFT."
                 sft_meta = "Chọn 'Sau SFT' hoặc 'So sánh song song' để đối chiếu."
+                sft_prob_summary = "**Phân tích xác suất sinh:** Đang ẩn."
+                sft_prob_rows: list[list[Any]] = []
             elif not sft_res.available:
                 sft_text = sft_res.status_message
                 sft_meta = "Trạng thái chờ `ckpt_sft_best.pt` thật từ Thành viên A (Zero-Fabrication)."
+                sft_prob_summary = "**Phân tích xác suất sinh:** Đang chờ checkpoint SFT."
+                sft_prob_rows = []
             else:
                 sft_text = sft_res.generated_text
                 sft_meta = sft_res.status_message
+                sft_prob_summary = sft_res.first_step_summary
+                sft_prob_rows = sft_res.step_prob_rows
 
-            return pre_text, pre_meta, sft_text, sft_meta
+            synced_values = (
+                (
+                    eff_temp,
+                    eff_topk,
+                    eff_topp,
+                    eff_minp,
+                    eff_rp,
+                    eff_ngram,
+                    eff_max_new,
+                    eff_sft,
+                )
+                if effective_auto
+                else ((gr.update(),) * len(tab1_sync_controls))
+            )
+            return (
+                pre_text,
+                pre_meta,
+                pre_prob_summary,
+                pre_prob_rows,
+                sft_text,
+                sft_meta,
+                sft_prob_summary,
+                sft_prob_rows,
+                inspector,
+                auto_md,
+                *synced_values,
+            )
 
         generate_btn.click(
             fn=_on_generate,
             inputs=[
                 compare_mode,
                 prompt_box,
+                auto_tune_chk,
+                decoding_style_dropdown,
                 max_tokens_slider,
                 temp_slider,
                 topk_slider,
                 topp_slider,
+                minp_slider,
                 seed_input,
                 apply_sft_chk,
                 rep_penalty_slider,
+                ngram_slider,
             ],
-            outputs=[pre_output, pre_metrics, sft_output, sft_metrics],
+            outputs=[
+                pre_output,
+                pre_metrics,
+                pre_prob_note,
+                pre_prob_table,
+                sft_output,
+                sft_metrics,
+                sft_prob_note,
+                sft_prob_table,
+                prompt_inspector_md,
+                auto_tune_md,
+                *tab1_sync_controls,
+            ],
         )
+
+        # --------------------------------------------------------------
+        # TAB 2: XÁC SUẤT TOKEN TIẾP THEO + NỐI CHUỖI TOP-1 + UNDO/RESET
+        # --------------------------------------------------------------
+        prob_sync_controls = [
+            prob_model_radio,
+            prob_sft_chk,
+            prob_temp_slider,
+            prob_topk_slider,
+            prob_topp_slider,
+            prob_minp_slider,
+            prob_ngram_slider,
+            prob_rep_penalty_slider,
+        ]
+
+        def _norm_newline(text: str | None) -> str:
+            return (text or "").replace("\r\n", "\n")
+
+        def _active_base_prompt(state: dict[str, Any] | None, prompt: str) -> str:
+            if (
+                isinstance(state, dict)
+                and bool(state.get("base_ids"))
+                and _norm_newline(prompt) == _norm_newline(str(state.get("last_prompt_text", "")))
+            ):
+                return str(state["base_prompt"])
+            return prompt
+
+        def _tab2_resolve_effective(
+            auto_tune: bool,
+            model_choice: str,
+            prompt: str,
+            temperature: float,
+            top_k: float,
+            top_p: float,
+            min_p: float,
+            no_repeat_ngram_size: float,
+            apply_sft_template: bool,
+            repetition_penalty: float,
+            classify_prompt: str | None = None,
+        ) -> tuple[bool, ProbAutoConfig, dict[str, Any]]:
+            cfg = recommend_prob_config(
+                classify_prompt if classify_prompt is not None else prompt,
+                engine.prompts_catalog,
+                sft_available=engine.sft_model is not None,
+            )
+            use_auto = bool(auto_tune)
+            if use_auto:
+                params = {
+                    "model_choice": cfg.model_choice,
+                    "apply_sft_template": cfg.apply_sft_template,
+                    "temperature": cfg.temperature,
+                    "top_k": cfg.top_k,
+                    "top_p": cfg.top_p,
+                    "min_p": cfg.min_p,
+                    "no_repeat_ngram_size": cfg.no_repeat_ngram_size,
+                    "repetition_penalty": cfg.repetition_penalty,
+                    "penalize_prompt": cfg.penalize_prompt,
+                    "block_prompt_ngrams": cfg.block_prompt_ngrams,
+                }
+            else:
+                eff_sft = bool(apply_sft_template)
+                params = {
+                    "model_choice": model_choice,
+                    "apply_sft_template": eff_sft,
+                    "temperature": float(temperature),
+                    "top_k": int(top_k),
+                    "top_p": float(top_p),
+                    "min_p": float(min_p),
+                    "no_repeat_ngram_size": int(no_repeat_ngram_size),
+                    "repetition_penalty": float(repetition_penalty),
+                    "penalize_prompt": False,
+                    "block_prompt_ngrams": (not eff_sft) or (model_choice == MODE_PRETRAIN),
+                }
+            return use_auto, cfg, params
+
+        def _tab2_sync_tuple(use_auto: bool, params: dict[str, Any]) -> tuple[Any, ...]:
+            if use_auto:
+                return (
+                    params["model_choice"],
+                    params["apply_sft_template"],
+                    params["temperature"],
+                    params["top_k"],
+                    params["top_p"],
+                    params["min_p"],
+                    params["no_repeat_ngram_size"],
+                    params["repetition_penalty"],
+                )
+            return (gr.update(),) * len(prob_sync_controls)
+
+        def _is_prob_state_valid(
+            state: dict[str, Any] | None,
+            prompt: str,
+            params: dict[str, Any],
+        ) -> bool:
+            return (
+                isinstance(state, dict)
+                and bool(state.get("base_ids"))
+                and state.get("model_choice") == params["model_choice"]
+                and bool(state.get("apply_sft_template")) == bool(params["apply_sft_template"])
+                and _norm_newline(prompt) == _norm_newline(str(state.get("last_prompt_text", "")))
+            )
+
+        def _on_select_prob_prompt(
+            choice: str,
+            auto_tune: bool,
+            manual_model: str,
+            manual_sft: bool,
+        ) -> tuple[Any, ...]:
+            text = extract_prompt_text(choice, engine.prompts_catalog)
+            cfg = recommend_prob_config(
+                text,
+                engine.prompts_catalog,
+                sft_available=engine.sft_model is not None,
+            )
+            use_auto = bool(auto_tune)
+            trace_md = format_prob_trace_markdown(
+                engine.tokenizer, text, [], [], engine.eos_token_id, False
+            )
+            if use_auto:
+                inspector = engine.inspect_prompt_tokens(
+                    text, cfg.apply_sft_template, model_kind=cfg.model_choice
+                )
+                return (
+                    text,
+                    inspector,
+                    format_prob_auto_tune_markdown(cfg, True),
+                    trace_md,
+                    {},
+                    cfg.model_choice,
+                    cfg.apply_sft_template,
+                    cfg.temperature,
+                    cfg.top_k,
+                    cfg.top_p,
+                    cfg.min_p,
+                    cfg.no_repeat_ngram_size,
+                    cfg.repetition_penalty,
+                )
+            return (
+                text,
+                engine.inspect_prompt_tokens(text, bool(manual_sft), model_kind=manual_model),
+                format_prob_auto_tune_markdown(cfg, False),
+                trace_md,
+                {},
+                *((gr.update(),) * len(prob_sync_controls)),
+            )
+
+        def _on_prob_box_change(
+            text: str,
+            auto_tune: bool,
+            manual_model: str,
+            manual_sft: bool,
+            state: dict[str, Any] | None = None,
+        ) -> tuple[str, str]:
+            cfg = recommend_prob_config(
+                _active_base_prompt(state, text),
+                engine.prompts_catalog,
+                sft_available=engine.sft_model is not None,
+            )
+            use_auto = bool(auto_tune)
+            eff_model = cfg.model_choice if use_auto else manual_model
+            eff_sft = cfg.apply_sft_template if use_auto else bool(manual_sft)
+            return (
+                engine.inspect_prompt_tokens(text, eff_sft, model_kind=eff_model),
+                format_prob_auto_tune_markdown(cfg, use_auto),
+            )
+
+        def _on_toggle_prob_auto_tune(
+            auto_tune: bool,
+            prompt: str,
+            manual_model: str,
+            manual_sft: bool,
+        ) -> tuple[Any, ...]:
+            cfg = recommend_prob_config(
+                prompt,
+                engine.prompts_catalog,
+                sft_available=engine.sft_model is not None,
+            )
+            use_auto = bool(auto_tune)
+            auto_md = format_prob_auto_tune_markdown(cfg, use_auto)
+            if use_auto:
+                return (
+                    engine.inspect_prompt_tokens(
+                        prompt, cfg.apply_sft_template, model_kind=cfg.model_choice
+                    ),
+                    auto_md,
+                    cfg.model_choice,
+                    cfg.apply_sft_template,
+                    cfg.temperature,
+                    cfg.top_k,
+                    cfg.top_p,
+                    cfg.min_p,
+                    cfg.no_repeat_ngram_size,
+                    cfg.repetition_penalty,
+                )
+            return (
+                engine.inspect_prompt_tokens(prompt, bool(manual_sft), model_kind=manual_model),
+                auto_md,
+                *((gr.update(),) * len(prob_sync_controls)),
+            )
+
+        def _on_prob_model_input(
+            model_choice: str, prompt: str
+        ) -> tuple[bool, bool, str, str, str, dict[str, Any]]:
+            use_sft = _default_sft_template_for_model(model_choice)
+            cfg = recommend_prob_config(
+                prompt,
+                engine.prompts_catalog,
+                sft_available=engine.sft_model is not None,
+            )
+            trace_md = format_prob_trace_markdown(
+                engine.tokenizer, prompt, [], [], engine.eos_token_id, False
+            )
+            return (
+                False,
+                use_sft,
+                engine.inspect_prompt_tokens(prompt, use_sft, model_kind=model_choice),
+                format_prob_auto_tune_markdown(cfg, False),
+                trace_md,
+                {},
+            )
+
+        def _on_prob_sft_input(
+            prompt: str, sft_flag: bool, model_choice: str
+        ) -> tuple[bool, str, str, str, dict[str, Any]]:
+            cfg = recommend_prob_config(
+                prompt,
+                engine.prompts_catalog,
+                sft_available=engine.sft_model is not None,
+            )
+            trace_md = format_prob_trace_markdown(
+                engine.tokenizer, prompt, [], [], engine.eos_token_id, False
+            )
+            return (
+                False,
+                engine.inspect_prompt_tokens(prompt, bool(sft_flag), model_kind=model_choice),
+                format_prob_auto_tune_markdown(cfg, False),
+                trace_md,
+                {},
+            )
+
+        def _on_click_prob_preset(
+            preset_name: str, prompt: str
+        ) -> tuple[Any, ...]:
+            temp, topk, topp, rep_pen = _apply_prob_preset_config(preset_name)
+            cfg = recommend_prob_config(
+                prompt,
+                engine.prompts_catalog,
+                sft_available=engine.sft_model is not None,
+            )
+            return (
+                False,
+                format_prob_auto_tune_markdown(cfg, False),
+                temp,
+                topk,
+                topp,
+                0.0,
+                0,
+                rep_pen,
+            )
 
         prob_prompt_dropdown.change(
-            fn=_on_select_eval_prompt,
-            inputs=[prob_prompt_dropdown, prob_sft_chk],
-            outputs=[prob_prompt_box, prob_inspector_md],
-        )
-        prob_prompt_box.change(
-            fn=lambda text, sft_flag: engine.inspect_prompt_tokens(text, bool(sft_flag)),
-            inputs=[prob_prompt_box, prob_sft_chk],
-            outputs=[prob_inspector_md],
-        )
-        prob_sft_chk.change(
-            fn=lambda text, sft_flag: engine.inspect_prompt_tokens(text, bool(sft_flag)),
-            inputs=[prob_prompt_box, prob_sft_chk],
-            outputs=[prob_inspector_md],
-        )
-
-        prob_preset_raw_btn.click(
-            fn=lambda: _apply_prob_preset_config("softmax_raw"),
-            outputs=[
-                prob_temp_slider,
-                prob_topk_slider,
-                prob_topp_slider,
-                prob_rep_penalty_slider,
-            ],
-        )
-        prob_preset_nucleus_btn.click(
-            fn=lambda: _apply_prob_preset_config("nucleus"),
-            outputs=[
-                prob_temp_slider,
-                prob_topk_slider,
-                prob_topp_slider,
-                prob_rep_penalty_slider,
-            ],
-        )
-        prob_preset_greedy_btn.click(
-            fn=lambda: _apply_prob_preset_config("greedy"),
-            outputs=[
-                prob_temp_slider,
-                prob_topk_slider,
-                prob_topp_slider,
-                prob_rep_penalty_slider,
-            ],
-        )
-
-        def _on_analyze_probs(
-            model_choice: str,
-            prompt: str,
-            temperature: float,
-            top_k: float,
-            top_p: float,
-            top_n: float,
-            apply_sft_template: bool,
-            repetition_penalty: float,
-        ) -> tuple[plt.Figure | None, list[list[Any]], str]:
-            try:
-                res = engine.analyze_next_token(
-                    model_kind=model_choice,
-                    prompt=prompt,
-                    temperature=float(temperature),
-                    top_k=int(top_k),
-                    top_p=float(top_p),
-                    top_n=int(top_n),
-                    apply_sft_template=bool(apply_sft_template),
-                    repetition_penalty=float(repetition_penalty),
-                )
-                return res.figure, res.rows, res.summary_markdown
-            except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
-                return None, [], f"**Thông báo:** {exc}"
-
-        def _on_step_top1(
-            model_choice: str,
-            prompt: str,
-            temperature: float,
-            top_k: float,
-            top_p: float,
-            top_n: float,
-            apply_sft_template: bool,
-            repetition_penalty: float,
-        ) -> tuple[str, str, plt.Figure | None, list[list[Any]], str]:
-            try:
-                step_res = engine.analyze_next_token(
-                    model_kind=model_choice,
-                    prompt=prompt,
-                    temperature=float(temperature),
-                    top_k=int(top_k),
-                    top_p=float(top_p),
-                    top_n=int(top_n),
-                    apply_sft_template=bool(apply_sft_template),
-                    repetition_penalty=float(repetition_penalty),
-                )
-                updated_prompt = step_res.next_prompt_text
-                next_res = engine.analyze_next_token(
-                    model_kind=model_choice,
-                    prompt=updated_prompt,
-                    temperature=float(temperature),
-                    top_k=int(top_k),
-                    top_p=float(top_p),
-                    top_n=int(top_n),
-                    apply_sft_template=bool(apply_sft_template),
-                    repetition_penalty=float(repetition_penalty),
-                )
-                return (
-                    updated_prompt,
-                    engine.inspect_prompt_tokens(
-                        updated_prompt, bool(apply_sft_template)
-                    ),
-                    next_res.figure,
-                    next_res.rows,
-                    next_res.summary_markdown,
-                )
-            except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
-                return (
-                    prompt,
-                    engine.inspect_prompt_tokens(prompt, bool(apply_sft_template)),
-                    None,
-                    [],
-                    f"**Thông báo:** {exc}",
-                )
-
-        analyze_prob_btn.click(
-            fn=_on_analyze_probs,
-            inputs=[
-                prob_model_radio,
-                prob_prompt_box,
-                prob_temp_slider,
-                prob_topk_slider,
-                prob_topp_slider,
-                prob_topn_slider,
-                prob_sft_chk,
-                prob_rep_penalty_slider,
-            ],
-            outputs=[prob_plot, prob_table, prob_summary_md],
-        )
-
-        step_top1_btn.click(
-            fn=_on_step_top1,
-            inputs=[
-                prob_model_radio,
-                prob_prompt_box,
-                prob_temp_slider,
-                prob_topk_slider,
-                prob_topp_slider,
-                prob_topn_slider,
-                prob_sft_chk,
-                prob_rep_penalty_slider,
-            ],
+            fn=_on_select_prob_prompt,
+            inputs=[prob_prompt_dropdown, prob_auto_tune_chk, prob_model_radio, prob_sft_chk],
             outputs=[
                 prob_prompt_box,
                 prob_inspector_md,
-                prob_plot,
-                prob_table,
-                prob_summary_md,
+                prob_auto_tune_md,
+                prob_trace_md,
+                prob_step_state,
+                *prob_sync_controls,
             ],
+        )
+        prob_prompt_box.input(
+            fn=lambda text: (
+                {},
+                format_prob_trace_markdown(
+                    engine.tokenizer, text, [], [], engine.eos_token_id, False
+                ),
+            ),
+            inputs=[prob_prompt_box],
+            outputs=[prob_step_state, prob_trace_md],
+        )
+        prob_prompt_box.change(
+            fn=_on_prob_box_change,
+            inputs=[
+                prob_prompt_box,
+                prob_auto_tune_chk,
+                prob_model_radio,
+                prob_sft_chk,
+                prob_step_state,
+            ],
+            outputs=[prob_inspector_md, prob_auto_tune_md],
+        )
+        prob_auto_tune_chk.input(
+            fn=_on_toggle_prob_auto_tune,
+            inputs=[prob_auto_tune_chk, prob_prompt_box, prob_model_radio, prob_sft_chk],
+            outputs=[prob_inspector_md, prob_auto_tune_md, *prob_sync_controls],
+        )
+        prob_model_radio.input(
+            fn=_on_prob_model_input,
+            inputs=[prob_model_radio, prob_prompt_box],
+            outputs=[
+                prob_auto_tune_chk,
+                prob_sft_chk,
+                prob_inspector_md,
+                prob_auto_tune_md,
+                prob_trace_md,
+                prob_step_state,
+            ],
+        )
+        prob_sft_chk.input(
+            fn=_on_prob_sft_input,
+            inputs=[prob_prompt_box, prob_sft_chk, prob_model_radio],
+            outputs=[
+                prob_auto_tune_chk,
+                prob_inspector_md,
+                prob_auto_tune_md,
+                prob_trace_md,
+                prob_step_state,
+            ],
+        )
+
+        def _on_tab2_manual_slider_input(prompt: str) -> tuple[bool, str]:
+            cfg = recommend_prob_config(
+                prompt,
+                engine.prompts_catalog,
+                sft_available=engine.sft_model is not None,
+            )
+            return False, format_prob_auto_tune_markdown(cfg, False)
+
+        for _tab2_slider in (
+            prob_temp_slider,
+            prob_topk_slider,
+            prob_topp_slider,
+            prob_minp_slider,
+            prob_ngram_slider,
+            prob_rep_penalty_slider,
+        ):
+            _tab2_slider.input(
+                fn=_on_tab2_manual_slider_input,
+                inputs=[prob_prompt_box],
+                outputs=[prob_auto_tune_chk, prob_auto_tune_md],
+            )
+
+        prob_preset_outputs = [
+            prob_auto_tune_chk,
+            prob_auto_tune_md,
+            prob_temp_slider,
+            prob_topk_slider,
+            prob_topp_slider,
+            prob_minp_slider,
+            prob_ngram_slider,
+            prob_rep_penalty_slider,
+        ]
+        prob_preset_raw_btn.click(
+            fn=lambda p: _on_click_prob_preset("softmax_raw", p),
+            inputs=[prob_prompt_box],
+            outputs=prob_preset_outputs,
+        )
+        prob_preset_nucleus_btn.click(
+            fn=lambda p: _on_click_prob_preset("nucleus", p),
+            inputs=[prob_prompt_box],
+            outputs=prob_preset_outputs,
+        )
+        prob_preset_greedy_btn.click(
+            fn=lambda p: _on_click_prob_preset("greedy", p),
+            inputs=[prob_prompt_box],
+            outputs=prob_preset_outputs,
+        )
+
+        def _on_analyze_probs(
+            auto_tune: bool,
+            model_choice: str,
+            prompt: str,
+            temperature: float,
+            top_k: float,
+            top_p: float,
+            min_p: float,
+            no_repeat_ngram_size: float,
+            top_n: float,
+            apply_sft_template: bool,
+            repetition_penalty: float,
+            state: dict[str, Any] | None,
+            update_prompt_box: bool = False,
+        ) -> tuple[Any, ...]:
+            use_auto, cfg, params = _tab2_resolve_effective(
+                auto_tune,
+                model_choice,
+                prompt,
+                temperature,
+                top_k,
+                top_p,
+                min_p,
+                no_repeat_ngram_size,
+                apply_sft_template,
+                repetition_penalty,
+                classify_prompt=_active_base_prompt(state, prompt),
+            )
+            eff_model = params["model_choice"]
+            eff_sft = bool(params["apply_sft_template"])
+            inspector = engine.inspect_prompt_tokens(prompt, eff_sft, model_kind=eff_model)
+            auto_md = format_prob_auto_tune_markdown(cfg, use_auto)
+            sync_vals = _tab2_sync_tuple(use_auto, params)
+            valid_state = _is_prob_state_valid(state, prompt, params)
+
+            if valid_state and state is not None:
+                base_prompt = str(state["base_prompt"])
+                base_ids = [int(t) for t in state["base_ids"]]
+                stepped_ids = [int(t) for t in state.get("stepped_ids", [])]
+                history = list(state.get("history", []))
+                ids_override: list[int] | None = [*base_ids, *stepped_ids]
+                prefix_len: int | None = len(base_ids)
+            else:
+                has_tags = "<|user|>" in prompt or "<|assistant|>" in prompt
+                base_prompt = _extract_user_segment(prompt) if has_tags else prompt
+                base_ids = []
+                stepped_ids = []
+                history = []
+                ids_override = None
+                prefix_len = None
+
+            try:
+                res = engine.analyze_next_token(
+                    model_kind=eff_model,
+                    prompt=prompt,
+                    temperature=params["temperature"],
+                    top_k=params["top_k"],
+                    top_p=params["top_p"],
+                    top_n=int(top_n),
+                    apply_sft_template=eff_sft,
+                    repetition_penalty=params["repetition_penalty"],
+                    min_p=params["min_p"],
+                    no_repeat_ngram_size=params["no_repeat_ngram_size"],
+                    penalize_prompt=params["penalize_prompt"],
+                    prompt_ids_override=ids_override,
+                    prompt_prefix_len=prefix_len,
+                    block_prompt_ngrams=params["block_prompt_ngrams"],
+                )
+            except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
+                trace_err = format_prob_trace_markdown(
+                    engine.tokenizer, base_prompt, stepped_ids, history, engine.eos_token_id, False
+                )
+                return (
+                    prompt if update_prompt_box else gr.update(),
+                    trace_err,
+                    state or {},
+                    None,
+                    [],
+                    f"**Thông báo:** {exc}",
+                    inspector,
+                    auto_md,
+                    *sync_vals,
+                )
+
+            if not base_ids:
+                base_ids = list(res.prompt_ids)
+            new_state = {
+                "base_prompt": base_prompt,
+                "base_ids": base_ids,
+                "stepped_ids": stepped_ids,
+                "history": history,
+                "model_choice": eff_model,
+                "apply_sft_template": eff_sft,
+                "last_prompt_text": prompt,
+            }
+            trace_md = format_prob_trace_markdown(
+                engine.tokenizer,
+                base_prompt,
+                stepped_ids,
+                history,
+                engine.eos_token_id,
+                res.stopped_by_eos,
+            )
+            return (
+                prompt if update_prompt_box else gr.update(),
+                trace_md,
+                new_state,
+                res.figure,
+                res.rows,
+                res.summary_markdown,
+                inspector,
+                auto_md,
+                *sync_vals,
+            )
+
+        def _on_step_top1(
+            auto_tune: bool,
+            model_choice: str,
+            prompt: str,
+            temperature: float,
+            top_k: float,
+            top_p: float,
+            min_p: float,
+            no_repeat_ngram_size: float,
+            top_n: float,
+            apply_sft_template: bool,
+            repetition_penalty: float,
+            state: dict[str, Any] | None,
+        ) -> tuple[Any, ...]:
+            use_auto, cfg1, p1 = _tab2_resolve_effective(
+                auto_tune,
+                model_choice,
+                prompt,
+                temperature,
+                top_k,
+                top_p,
+                min_p,
+                no_repeat_ngram_size,
+                apply_sft_template,
+                repetition_penalty,
+                classify_prompt=_active_base_prompt(state, prompt),
+            )
+            eff_model_1 = p1["model_choice"]
+            eff_sft_1 = bool(p1["apply_sft_template"])
+            valid_state = _is_prob_state_valid(state, prompt, p1)
+
+            if valid_state and state is not None:
+                base_prompt = str(state["base_prompt"])
+                base_ids = [int(t) for t in state["base_ids"]]
+                cur_stepped = [int(t) for t in state.get("stepped_ids", [])]
+                cur_history = list(state.get("history", []))
+                cur_ids_override: list[int] | None = [*base_ids, *cur_stepped]
+                prefix_len_1: int | None = len(base_ids)
+            else:
+                has_tags = "<|user|>" in prompt or "<|assistant|>" in prompt
+                base_prompt = _extract_user_segment(prompt) if has_tags else prompt
+                base_ids = []
+                cur_stepped = []
+                cur_history = []
+                cur_ids_override = None
+                prefix_len_1 = None
+
+            try:
+                step_res = engine.analyze_next_token(
+                    model_kind=eff_model_1,
+                    prompt=prompt,
+                    temperature=p1["temperature"],
+                    top_k=p1["top_k"],
+                    top_p=p1["top_p"],
+                    top_n=int(top_n),
+                    apply_sft_template=eff_sft_1,
+                    repetition_penalty=p1["repetition_penalty"],
+                    min_p=p1["min_p"],
+                    create_figure=False,
+                    no_repeat_ngram_size=p1["no_repeat_ngram_size"],
+                    penalize_prompt=p1["penalize_prompt"],
+                    prompt_ids_override=cur_ids_override,
+                    prompt_prefix_len=prefix_len_1,
+                    block_prompt_ngrams=p1["block_prompt_ngrams"],
+                )
+            except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
+                trace_err = format_prob_trace_markdown(
+                    engine.tokenizer, base_prompt, cur_stepped, cur_history, engine.eos_token_id, False
+                )
+                return (
+                    prompt,
+                    trace_err,
+                    state or {},
+                    None,
+                    [],
+                    f"**Thông báo:** {exc}",
+                    engine.inspect_prompt_tokens(prompt, eff_sft_1, model_kind=eff_model_1),
+                    format_prob_auto_tune_markdown(cfg1, use_auto),
+                    *_tab2_sync_tuple(use_auto, p1),
+                )
+
+            if not base_ids:
+                base_ids = list(step_res.prompt_ids)
+
+            if step_res.stopped_by_eos:
+                cur_all_ids = [*base_ids, *cur_stepped]
+                eos_res = engine.analyze_next_token(
+                    model_kind=eff_model_1,
+                    prompt=prompt,
+                    temperature=p1["temperature"],
+                    top_k=p1["top_k"],
+                    top_p=p1["top_p"],
+                    top_n=int(top_n),
+                    apply_sft_template=eff_sft_1,
+                    repetition_penalty=p1["repetition_penalty"],
+                    min_p=p1["min_p"],
+                    no_repeat_ngram_size=p1["no_repeat_ngram_size"],
+                    penalize_prompt=p1["penalize_prompt"],
+                    prompt_ids_override=cur_all_ids,
+                    prompt_prefix_len=len(base_ids),
+                    block_prompt_ngrams=p1["block_prompt_ngrams"],
+                )
+                eos_state = {
+                    "base_prompt": base_prompt,
+                    "base_ids": base_ids,
+                    "stepped_ids": cur_stepped,
+                    "history": cur_history,
+                    "model_choice": eff_model_1,
+                    "apply_sft_template": eff_sft_1,
+                    "last_prompt_text": prompt,
+                }
+                return (
+                    prompt,
+                    format_prob_trace_markdown(
+                        engine.tokenizer,
+                        base_prompt,
+                        cur_stepped,
+                        cur_history,
+                        engine.eos_token_id,
+                        True,
+                    ),
+                    eos_state,
+                    eos_res.figure,
+                    eos_res.rows,
+                    eos_res.summary_markdown,
+                    engine.inspect_prompt_tokens(prompt, eff_sft_1, model_kind=eff_model_1),
+                    format_prob_auto_tune_markdown(cfg1, use_auto),
+                    *_tab2_sync_tuple(use_auto, p1),
+                )
+
+            new_stepped = [*cur_stepped, int(step_res.top1_id)]
+            new_all_ids = [*base_ids, *new_stepped]
+            new_history = [
+                *cur_history,
+                {
+                    "step": len(cur_history) + 1,
+                    "id": int(step_res.top1_id),
+                    "label": step_res.top1_label,
+                    "prob_pct": float(step_res.top1_prob_pct),
+                },
+            ]
+            keep_sft_tokens = bool(eff_sft_1 and eff_model_1 == MODE_SFT)
+            updated_prompt = engine.tokenizer.decode(
+                new_all_ids, skip_special_tokens=not keep_sft_tokens
+            )
+
+            _, cfg2, p2 = _tab2_resolve_effective(
+                use_auto,
+                eff_model_1,
+                updated_prompt,
+                p1["temperature"],
+                p1["top_k"],
+                p1["top_p"],
+                p1["min_p"],
+                p1["no_repeat_ngram_size"],
+                eff_sft_1,
+                p1["repetition_penalty"],
+                classify_prompt=base_prompt,
+            )
+            eff_model_2 = p2["model_choice"]
+            eff_sft_2 = bool(p2["apply_sft_template"])
+
+            next_res = engine.analyze_next_token(
+                model_kind=eff_model_2,
+                prompt=updated_prompt,
+                temperature=p2["temperature"],
+                top_k=p2["top_k"],
+                top_p=p2["top_p"],
+                top_n=int(top_n),
+                apply_sft_template=eff_sft_2,
+                repetition_penalty=p2["repetition_penalty"],
+                min_p=p2["min_p"],
+                no_repeat_ngram_size=p2["no_repeat_ngram_size"],
+                penalize_prompt=p2["penalize_prompt"],
+                prompt_ids_override=new_all_ids,
+                prompt_prefix_len=len(base_ids),
+                block_prompt_ngrams=p2["block_prompt_ngrams"],
+            )
+            new_state = {
+                "base_prompt": base_prompt,
+                "base_ids": base_ids,
+                "stepped_ids": new_stepped,
+                "history": new_history,
+                "model_choice": eff_model_2,
+                "apply_sft_template": eff_sft_2,
+                "last_prompt_text": updated_prompt,
+            }
+            trace_md = format_prob_trace_markdown(
+                engine.tokenizer,
+                base_prompt,
+                new_stepped,
+                new_history,
+                engine.eos_token_id,
+                next_res.stopped_by_eos,
+            )
+            return (
+                updated_prompt,
+                trace_md,
+                new_state,
+                next_res.figure,
+                next_res.rows,
+                next_res.summary_markdown,
+                engine.inspect_prompt_tokens(updated_prompt, eff_sft_2, model_kind=eff_model_2),
+                format_prob_auto_tune_markdown(cfg2, use_auto),
+                *_tab2_sync_tuple(use_auto, p2),
+            )
+
+        def _on_undo_step(
+            auto_tune: bool,
+            model_choice: str,
+            prompt: str,
+            temperature: float,
+            top_k: float,
+            top_p: float,
+            min_p: float,
+            no_repeat_ngram_size: float,
+            top_n: float,
+            apply_sft_template: bool,
+            repetition_penalty: float,
+            state: dict[str, Any] | None,
+        ) -> tuple[Any, ...]:
+            popped_state, prev_ids = step_chain_pop_undo(state)
+            if prev_ids is None or not popped_state:
+                return _on_analyze_probs(
+                    auto_tune,
+                    model_choice,
+                    prompt,
+                    temperature,
+                    top_k,
+                    top_p,
+                    min_p,
+                    no_repeat_ngram_size,
+                    top_n,
+                    apply_sft_template,
+                    repetition_penalty,
+                    {},
+                    update_prompt_box=False,
+                )
+            eff_model = str(popped_state.get("model_choice", model_choice))
+            eff_sft = bool(popped_state.get("apply_sft_template", apply_sft_template))
+            keep_sft = bool(eff_sft and eff_model == MODE_SFT)
+            prev_prompt = (
+                engine.tokenizer.decode(prev_ids, skip_special_tokens=not keep_sft)
+                if popped_state.get("stepped_ids")
+                else str(popped_state.get("base_prompt", prompt))
+            )
+            popped_state["last_prompt_text"] = prev_prompt
+            return _on_analyze_probs(
+                auto_tune,
+                eff_model,
+                prev_prompt,
+                temperature,
+                top_k,
+                top_p,
+                min_p,
+                no_repeat_ngram_size,
+                top_n,
+                eff_sft,
+                repetition_penalty,
+                popped_state,
+                update_prompt_box=True,
+            )
+
+        def _on_reset_step(
+            auto_tune: bool,
+            model_choice: str,
+            prompt: str,
+            temperature: float,
+            top_k: float,
+            top_p: float,
+            min_p: float,
+            no_repeat_ngram_size: float,
+            top_n: float,
+            apply_sft_template: bool,
+            repetition_penalty: float,
+            state: dict[str, Any] | None,
+        ) -> tuple[Any, ...]:
+            orig_prompt = (
+                str(state["base_prompt"])
+                if isinstance(state, dict) and state.get("base_prompt")
+                else prompt
+            )
+            return _on_analyze_probs(
+                auto_tune,
+                model_choice,
+                orig_prompt,
+                temperature,
+                top_k,
+                top_p,
+                min_p,
+                no_repeat_ngram_size,
+                top_n,
+                apply_sft_template,
+                repetition_penalty,
+                {},
+                update_prompt_box=True,
+            )
+
+        def _on_send_to_tab2(
+            tab1_prompt: str,
+            auto_tune: bool,
+            model_choice: str,
+            temperature: float,
+            top_k: float,
+            top_p: float,
+            min_p: float,
+            no_repeat_ngram_size: float,
+            top_n: float,
+            apply_sft_template: bool,
+            repetition_penalty: float,
+        ) -> tuple[Any, ...]:
+            payload = _on_analyze_probs(
+                auto_tune,
+                model_choice,
+                tab1_prompt,
+                temperature,
+                top_k,
+                top_p,
+                min_p,
+                no_repeat_ngram_size,
+                top_n,
+                apply_sft_template,
+                repetition_penalty,
+                {},
+                update_prompt_box=True,
+            )
+            return (gr.Tabs(selected="tab_probs"), *payload)
+
+        prob_step_all_outputs = [
+            prob_prompt_box,
+            prob_trace_md,
+            prob_step_state,
+            prob_plot,
+            prob_table,
+            prob_summary_md,
+            prob_inspector_md,
+            prob_auto_tune_md,
+            *prob_sync_controls,
+        ]
+        prob_action_inputs = [
+            prob_auto_tune_chk,
+            prob_model_radio,
+            prob_prompt_box,
+            prob_temp_slider,
+            prob_topk_slider,
+            prob_topp_slider,
+            prob_minp_slider,
+            prob_ngram_slider,
+            prob_topn_slider,
+            prob_sft_chk,
+            prob_rep_penalty_slider,
+            prob_step_state,
+        ]
+
+        analyze_prob_btn.click(
+            fn=_on_analyze_probs,
+            inputs=prob_action_inputs,
+            outputs=prob_step_all_outputs,
+        )
+        step_top1_btn.click(
+            fn=_on_step_top1,
+            inputs=prob_action_inputs,
+            outputs=prob_step_all_outputs,
+        )
+        undo_step_btn.click(
+            fn=_on_undo_step,
+            inputs=prob_action_inputs,
+            outputs=prob_step_all_outputs,
+        )
+        reset_step_btn.click(
+            fn=_on_reset_step,
+            inputs=prob_action_inputs,
+            outputs=prob_step_all_outputs,
+        )
+        send_to_tab2_btn.click(
+            fn=_on_send_to_tab2,
+            inputs=[
+                prompt_box,
+                prob_auto_tune_chk,
+                prob_model_radio,
+                prob_temp_slider,
+                prob_topk_slider,
+                prob_topp_slider,
+                prob_minp_slider,
+                prob_ngram_slider,
+                prob_topn_slider,
+                prob_sft_chk,
+                prob_rep_penalty_slider,
+            ],
+            outputs=[tabs, *prob_step_all_outputs],
         )
 
         attn_sample_dropdown.change(
             fn=lambda s: s or "",
             inputs=[attn_sample_dropdown],
             outputs=[attn_text_box],
+        )
+        attn_model_radio.change(
+            fn=_default_sft_template_for_model,
+            inputs=[attn_model_radio],
+            outputs=[attn_sft_chk],
         )
 
         def _on_draw_attention(
