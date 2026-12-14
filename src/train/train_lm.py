@@ -35,15 +35,16 @@ from typing import Any
 import numpy as np
 import torch
 import torch.distributed as dist
+import torch.nn.functional as F
 from torch.nn.parallel import DistributedDataParallel as DDP
 
 try:
     from src.eval.metrics import compute_bpc, compute_ppl
-    from src.models.gpt import GPT, GPTConfig
+    from src.models.gpt import GPT, GPTConfig, load_gpt_from_checkpoint
 except ModuleNotFoundError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from src.eval.metrics import compute_bpc, compute_ppl
-    from src.models.gpt import GPT, GPTConfig
+    from src.models.gpt import GPT, GPTConfig, load_gpt_from_checkpoint
 
 DEFAULT_PRELOAD_RAM_MAX_MB = 1536
 
@@ -448,15 +449,199 @@ def evaluate_split(
     return avg_nll_nats, total_nll_nats, total_tokens
 
 
-def count_test_chars(test_bin_path: Path, data_dir: Path) -> tuple[int, str]:
-    """Đếm số ký tự chuẩn của tập test theo thứ tự ưu tiên của Thành viên C."""
+def bootstrap_ci_mean(
+    values: np.ndarray,
+    n_resamples: int = 2000,
+    seed: int = 42,
+) -> list[float]:
+    """Tính khoảng tin cậy 95% Bootstrap percentile cho trung bình mẫu."""
+    arr = np.asarray(values, dtype=np.float64)
+    if arr.size == 0:
+        return [float("nan"), float("nan")]
+    if arr.size == 1 or n_resamples <= 0:
+        val = float(arr.mean())
+        return [val, val]
+
+    rng = np.random.default_rng(seed)
+    chunk_size = 250
+    sample_means: list[np.ndarray] = []
+    remaining = int(n_resamples)
+    n_items = int(arr.size)
+    while remaining > 0:
+        cur = min(chunk_size, remaining)
+        idx = rng.integers(0, n_items, size=(cur, n_items), dtype=np.int32)
+        sample_means.append(arr[idx].mean(axis=1))
+        remaining -= cur
+
+    merged = np.concatenate(sample_means, axis=0)
+    lo, hi = np.percentile(merged, [2.5, 97.5])
+    return [float(lo), float(hi)]
+
+
+@torch.no_grad()
+def evaluate_split_extended(
+    model: torch.nn.Module,
+    bin_source: Path | np.ndarray,
+    batch_size: int,
+    block_size: int,
+    max_batches: int,
+    device: torch.device,
+    use_amp: bool,
+    ctx: DistributedContext,
+    bootstrap_resamples: int = 2000,
+    bootstrap_seed: int = 42,
+) -> dict[str, Any]:
+    """Đánh giá mở rộng trên toàn split: loss, PPL, Top-1/Top-5 accuracy và 95% Bootstrap CI."""
+    was_training = model.training
+    model.eval()
+    amp_enabled = use_amp and device.type == "cuda"
+
+    is_path = isinstance(bin_source, Path)
+    data = np.memmap(bin_source, dtype="<u2", mode="r") if is_path else bin_source
+    total_nll_nats = 0.0
+    total_top1_hits = 0.0
+    total_top5_hits = 0.0
+    total_tokens = 0
+    block_nll_parts: list[np.ndarray] = []
+    block_top1_parts: list[np.ndarray] = []
+    block_top5_parts: list[np.ndarray] = []
+
+    try:
+        n_tokens = len(data)
+        if n_tokens <= block_size:
+            raise ValueError(
+                f"Tệp đánh giá {bin_source if is_path else 'eval'} chỉ có {n_tokens} tokens, "
+                f"cần > block_size={block_size}."
+            )
+
+        starts = np.arange(0, n_tokens - block_size, block_size, dtype=np.int64)
+        all_batches = [starts[i : i + batch_size] for i in range(0, len(starts), batch_size)]
+        if max_batches > 0:
+            all_batches = all_batches[:max_batches]
+
+        offsets = np.arange(block_size + 1, dtype=np.int64)
+        for batch_idx, batch_starts in enumerate(all_batches):
+            if ctx.is_distributed and (batch_idx % ctx.world_size != ctx.rank):
+                continue
+            chunk = np.asarray(
+                data[batch_starts[:, None] + offsets[None, :]], dtype=np.int64
+            )
+            x, y = _tokens_pair_to_device(chunk, device=device)
+
+            with torch.amp.autocast("cuda", dtype=torch.float16, enabled=amp_enabled):
+                logits, _ = model(x, targets=None)  # type: ignore[misc]
+            bsz, seq_len, vocab_size = logits.shape
+            per_tok_nll = F.cross_entropy(
+                logits.float().reshape(-1, vocab_size),
+                y.reshape(-1),
+                reduction="none",
+            ).view(bsz, seq_len)
+            block_nll = per_tok_nll.mean(dim=1)
+
+            top1_hits = logits.argmax(dim=-1) == y
+            k_top = min(5, vocab_size)
+            top5_idx = torch.topk(logits, k=k_top, dim=-1).indices
+            top5_hits = (top5_idx == y.unsqueeze(-1)).any(dim=-1)
+
+            total_nll_nats += float(per_tok_nll.sum(dtype=torch.float64).item())
+            total_top1_hits += float(top1_hits.sum(dtype=torch.int64).item())
+            total_top5_hits += float(top5_hits.sum(dtype=torch.int64).item())
+            total_tokens += int(y.numel())
+
+            block_nll_parts.append(block_nll.cpu().numpy().astype(np.float32, copy=False))
+            block_top1_parts.append(
+                top1_hits.float().mean(dim=1).cpu().numpy().astype(np.float32, copy=False)
+            )
+            block_top5_parts.append(
+                top5_hits.float().mean(dim=1).cpu().numpy().astype(np.float32, copy=False)
+            )
+    finally:
+        if is_path:
+            close_token_array(data)
+            del data
+        if was_training:
+            model.train()
+
+    if ctx.is_distributed:
+        reduce_device = device if device.type == "cuda" else torch.device("cpu")
+        stats = torch.tensor(
+            [total_nll_nats, total_top1_hits, total_top5_hits, float(total_tokens)],
+            dtype=torch.float64,
+            device=reduce_device,
+        )
+        dist.all_reduce(stats, op=dist.ReduceOp.SUM)
+        total_nll_nats = float(stats[0].item())
+        total_top1_hits = float(stats[1].item())
+        total_top5_hits = float(stats[2].item())
+        total_tokens = round(stats[3].item())
+
+    if total_tokens <= 0:
+        raise ValueError(
+            f"Không có token hợp lệ nào được đánh giá từ {bin_source if is_path else 'eval'}."
+        )
+
+    local_nll = np.concatenate(block_nll_parts) if block_nll_parts else np.empty(0, dtype=np.float32)
+    local_t1 = np.concatenate(block_top1_parts) if block_top1_parts else np.empty(0, dtype=np.float32)
+    local_t5 = np.concatenate(block_top5_parts) if block_top5_parts else np.empty(0, dtype=np.float32)
+
+    if ctx.is_distributed:
+        gathered_all: list[Any] = [None] * ctx.world_size
+        dist.all_gather_object(
+            gathered_all,
+            (local_nll.tolist(), local_t1.tolist(), local_t5.tolist()),
+        )
+        if ctx.is_master:
+            all_nll = np.asarray([v for part in gathered_all for v in part[0]], dtype=np.float32)
+            all_t1 = np.asarray([v for part in gathered_all for v in part[1]], dtype=np.float32)
+            all_t5 = np.asarray([v for part in gathered_all for v in part[2]], dtype=np.float32)
+        else:
+            all_nll = local_nll
+            all_t1 = local_t1
+            all_t5 = local_t5
+    else:
+        all_nll = local_nll
+        all_t1 = local_t1
+        all_t5 = local_t5
+
+    avg_nll_nats = total_nll_nats / total_tokens
+    top1_acc = total_top1_hits / total_tokens
+    top5_acc = total_top5_hits / total_tokens
+    ppl = compute_ppl(avg_nll_nats)
+    num_blocks = int(all_nll.size) if ctx.is_master else (total_tokens // max(1, block_size))
+
+    if ctx.is_master and bootstrap_resamples > 0 and all_nll.size > 0:
+        loss_ci95 = bootstrap_ci_mean(all_nll, n_resamples=bootstrap_resamples, seed=bootstrap_seed)
+        top1_acc_ci95 = bootstrap_ci_mean(all_t1, n_resamples=bootstrap_resamples, seed=bootstrap_seed + 1)
+        top5_acc_ci95 = bootstrap_ci_mean(all_t5, n_resamples=bootstrap_resamples, seed=bootstrap_seed + 2)
+    else:
+        loss_ci95 = [avg_nll_nats, avg_nll_nats]
+        top1_acc_ci95 = [top1_acc, top1_acc]
+        top5_acc_ci95 = [top5_acc, top5_acc]
+
+    return {
+        "avg_nll_nats": avg_nll_nats,
+        "total_nll_nats": total_nll_nats,
+        "total_tokens": total_tokens,
+        "num_blocks": num_blocks,
+        "ppl": ppl,
+        "top1_acc": top1_acc,
+        "top5_acc": top5_acc,
+        "loss_ci95": loss_ci95,
+        "ppl_ci95": [compute_ppl(loss_ci95[0]), compute_ppl(loss_ci95[1])],
+        "top1_acc_ci95": top1_acc_ci95,
+        "top5_acc_ci95": top5_acc_ci95,
+    }
+
+
+def count_split_chars(bin_path: Path, data_dir: Path, split: str = "test") -> tuple[int, str]:
+    """Đếm số ký tự chuẩn của một split theo thứ tự ưu tiên của Thành viên C."""
     meta_path = data_dir / "meta.json"
     if meta_path.is_file():
         try:
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            value = int(meta["splits"]["test"]["num_nfc_chars"])
+            value = int(meta["splits"][split]["num_nfc_chars"])
             if value > 0:
-                return value, "Đã dùng splits.test.num_nfc_chars từ meta.json."
+                return value, f"Đã dùng splits.{split}.num_nfc_chars từ meta.json."
         except (KeyError, TypeError, ValueError, json.JSONDecodeError):
             pass
 
@@ -466,25 +651,35 @@ def count_test_chars(test_bin_path: Path, data_dir: Path) -> tuple[int, str]:
             from tokenizers import Tokenizer
 
             tokenizer = Tokenizer.from_file(str(tokenizer_path))
-            data = np.memmap(test_bin_path, dtype="<u2", mode="r")
+            data = np.memmap(bin_path, dtype="<u2", mode="r")
             try:
                 total_chars = 0
                 for start in range(0, len(data), 4096):
                     chunk = [int(t) for t in data[start : start + 4096]]
                     total_chars += len(tokenizer.decode(chunk, skip_special_tokens=True))
             finally:
+                close_token_array(data)
                 del data
             if total_chars > 0:
-                return total_chars, "Đã giải mã test.bin bằng tokenizer.json (skip_special_tokens=True)."
+                return (
+                    total_chars,
+                    f"Đã giải mã {bin_path.name} bằng tokenizer.json (skip_special_tokens=True).",
+                )
         except ImportError:
             pass
 
-    data = np.memmap(test_bin_path, dtype="<u2", mode="r")
+    data = np.memmap(bin_path, dtype="<u2", mode="r")
     try:
         est = len(data) * 4
     finally:
+        close_token_array(data)
         del data
     return est, "Ước lượng thô 4 ký tự/token vì thiếu meta.json và tokenizers."
+
+
+def count_test_chars(test_bin_path: Path, data_dir: Path) -> tuple[int, str]:
+    """Đếm số ký tự chuẩn của tập test theo thứ tự ưu tiên của Thành viên C."""
+    return count_split_chars(test_bin_path, data_dir, split="test")
 
 
 def unwrap_model(model: torch.nn.Module) -> torch.nn.Module:
@@ -667,7 +862,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Huấn luyện Pre-training Mini-GPT tiếng Việt (AMP FP16, T4 x2 DDP, Resume)."
     )
-    parser.add_argument("--config", type=Path, required=True, help="Đường dẫn file config YAML.")
+    parser.add_argument("--config", type=Path, default=None, help="Đường dẫn file config YAML.")
     parser.add_argument(
         "--data_dir",
         type=Path,
@@ -745,14 +940,48 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Tắt thu nhỏ std khởi tạo lớp chiếu residual 0.02/sqrt(2L) cho Micro-Ablation.",
     )
+    parser.add_argument(
+        "--eval_only_ckpt",
+        type=Path,
+        default=None,
+        help="Chỉ nạp checkpoint GPT có sẵn (Pre-train/SFT) để đo loss, PPL, BPC, Top-1/Top-5 và 95%% CI.",
+    )
+    parser.add_argument(
+        "--eval_split",
+        type=str,
+        choices=("test", "val"),
+        default="test",
+        help="Tên split nhị phân (.bin) dùng khi bật --eval_only_ckpt.",
+    )
+    parser.add_argument(
+        "--eval_accuracy",
+        action="store_true",
+        help="Khi kết thúc train, chạy evaluate_split_extended để lưu thêm Top-1/Top-5 accuracy và 95%% Bootstrap CI.",
+    )
+    parser.add_argument(
+        "--bootstrap_resamples",
+        type=int,
+        default=2000,
+        help="Số lần lấy mẫu lại Bootstrap trên từng block để tính 95%% CI (0 để tắt).",
+    )
+    parser.add_argument(
+        "--eval_out_json",
+        type=Path,
+        default=None,
+        help="Đường dẫn tệp JSON lưu kết quả của --eval_only_ckpt.",
+    )
 
     args = parser.parse_args(argv)
 
+    if args.eval_only_ckpt is None and args.config is None:
+        parser.error("Cần truyền --config <yaml> khi huấn luyện hoặc --eval_only_ckpt <pt> khi chỉ đánh giá.")
     for name in ("batch_size", "grad_accum_steps", "max_steps", "eval_interval", "log_interval", "save_interval"):
         if getattr(args, name) <= 0:
             parser.error(f"--{name} phải lớn hơn 0.")
     if args.preload_ram_max_mb < 0:
         parser.error("--preload_ram_max_mb phải >= 0.")
+    if args.bootstrap_resamples < 0:
+        parser.error("--bootstrap_resamples phải >= 0.")
     if args.lr <= 0.0 or args.weight_decay < 0.0 or args.grad_clip <= 0.0:
         parser.error("lr và grad_clip phải > 0; weight_decay phải >= 0.")
     if args.min_lr < 0.0:
@@ -760,12 +989,158 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     if args.warmup_steps < 0:
         args.warmup_steps = max(1, min(1000, int(0.03 * args.max_steps)))
     if not args.run_name:
-        args.run_name = args.out_dir.name or args.config.stem
+        if args.eval_only_ckpt is not None:
+            args.run_name = args.eval_only_ckpt.stem
+        elif args.config is not None:
+            args.run_name = args.out_dir.name or args.config.stem
+        else:
+            args.run_name = args.out_dir.name or "gpt_run"
     return args
 
 
+def _compute_param_breakdown(raw_model: GPT) -> tuple[int, int, int]:
+    """Trả về ``(n_params, n_params_non_wpe, n_params_backbone)`` cho mô hình GPT."""
+    n_params = raw_model.count_parameters(non_embedding=False)
+    n_params_non_wpe = raw_model.count_parameters(non_embedding=True)
+    wte_numel = raw_model.wte.weight.numel()
+    lm_head_extra = 0 if raw_model.config.tie_weights else raw_model.lm_head.weight.numel()
+    n_params_backbone = n_params_non_wpe - wte_numel - lm_head_extra
+    return n_params, n_params_non_wpe, n_params_backbone
+
+
+def _resolve_hardware_label(ctx: DistributedContext) -> str:
+    """Trả về nhãn phần cứng CUDA/CPU dùng trong log và manifest."""
+    if ctx.device.type == "cuda":
+        return f"{torch.cuda.get_device_name(ctx.device)} x{ctx.world_size}"
+    return "CPU"
+
+
+def _compute_bpc_with_ci(
+    avg_nll_nats: float,
+    loss_ci95: list[float],
+    total_tokens: int,
+    total_chars: int,
+) -> tuple[float, list[float]]:
+    """Quy đổi NLL (nats/token) và 95% CI tương ứng sang đơn vị BPC."""
+    bpc = compute_bpc(avg_nll_nats * total_tokens, total_chars)
+    bpc_ci95 = [
+        compute_bpc(loss_ci95[0] * total_tokens, total_chars),
+        compute_bpc(loss_ci95[1] * total_tokens, total_chars),
+    ]
+    return bpc, bpc_ci95
+
+
+def _run_eval_only_ckpt(
+    args: argparse.Namespace,
+    ctx: DistributedContext,
+    start_wall: float,
+) -> dict[str, Any]:
+    """Đánh giá checkpoint GPT có sẵn trên ``val.bin`` / ``test.bin`` (Zero-Fabrication)."""
+    ckpt_path = Path(args.eval_only_ckpt)
+    if not ckpt_path.is_file():
+        raise FileNotFoundError(f"Không tìm thấy checkpoint GPT để đánh giá: {ckpt_path}")
+
+    if not args.data_dir.exists() or not args.data_dir.is_dir():
+        raise FileNotFoundError(
+            f"Không tìm thấy thư mục dữ liệu: {args.data_dir}. "
+            "Cần gắn dữ liệu thật từ Thành viên A (không tự tạo dữ liệu giả)."
+        )
+    split_bin = args.data_dir / f"{args.eval_split}.bin"
+    tokenizer_path = args.data_dir / "tokenizer.json"
+    missing = [p.name for p in (split_bin, tokenizer_path) if not p.is_file()]
+    if missing:
+        raise FileNotFoundError(
+            f"Thiếu tệp dữ liệu bắt buộc tại {args.data_dir} cho chế độ đánh giá: {missing}."
+        )
+
+    raw_model = load_gpt_from_checkpoint(ckpt_path, map_location="cpu").to(ctx.device)
+    config = raw_model.config
+    amp_enabled = bool(args.amp and ctx.device.type == "cuda")
+    n_params, n_params_non_wpe, n_params_backbone = _compute_param_breakdown(raw_model)
+    hardware_label = _resolve_hardware_label(ctx)
+    git_commit = get_git_commit_short()
+
+    split_data: np.ndarray | None = None
+    try:
+        split_data, data_mode = load_token_array(
+            split_bin,
+            min_tokens=config.block_size + 1,
+            vocab_size=config.vocab_size,
+            preload_max_mb=args.preload_ram_max_mb,
+        )
+        metrics = evaluate_split_extended(
+            raw_model,
+            split_data,
+            batch_size=args.batch_size,
+            block_size=config.block_size,
+            max_batches=0,
+            device=ctx.device,
+            use_amp=amp_enabled,
+            ctx=ctx,
+            bootstrap_resamples=args.bootstrap_resamples,
+            bootstrap_seed=args.seed,
+        )
+    finally:
+        close_token_array(split_data)
+
+    if not ctx.is_master:
+        return {
+            "run_id": args.run_name,
+            "checkpoint": str(ckpt_path),
+            "eval_split": args.eval_split,
+        }
+
+    total_chars, char_note = count_split_chars(split_bin, args.data_dir, split=args.eval_split)
+    bpc, bpc_ci95 = _compute_bpc_with_ci(
+        metrics["avg_nll_nats"],
+        metrics["loss_ci95"],
+        metrics["total_tokens"],
+        total_chars,
+    )
+    out_json = args.eval_out_json or (args.log_dir / f"{args.run_name}_eval_metrics.json")
+    out_json.parent.mkdir(parents=True, exist_ok=True)
+    result = {
+        "run_id": args.run_name,
+        "checkpoint": str(ckpt_path),
+        "eval_split": args.eval_split,
+        "config": config.to_dict(),
+        "n_params": n_params,
+        "n_params_non_wpe": n_params_non_wpe,
+        "n_params_backbone": n_params_backbone,
+        "loss": metrics["avg_nll_nats"],
+        "loss_ci95": metrics["loss_ci95"],
+        "ppl": metrics["ppl"],
+        "ppl_ci95": metrics["ppl_ci95"],
+        "bpc": bpc,
+        "bpc_ci95": bpc_ci95,
+        "top1_acc": metrics["top1_acc"],
+        "top1_acc_ci95": metrics["top1_acc_ci95"],
+        "top5_acc": metrics["top5_acc"],
+        "top5_acc_ci95": metrics["top5_acc_ci95"],
+        "total_tokens": metrics["total_tokens"],
+        "num_blocks": metrics["num_blocks"],
+        "total_chars": total_chars,
+        "char_note": char_note,
+        "bootstrap_resamples": args.bootstrap_resamples,
+        "eval_time_sec": round(time.monotonic() - start_wall, 2),
+        "data_mode": data_mode,
+        "hardware": hardware_label,
+        "git_commit": git_commit,
+        "data_fingerprint": compute_data_fingerprint(args.data_dir),
+    }
+    out_json.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(
+        f"[Eval-Only:{args.eval_split}] run={args.run_name} | loss={result['loss']:.4f} "
+        f"(CI {result['loss_ci95'][0]:.4f}..{result['loss_ci95'][1]:.4f}) | "
+        f"ppl={result['ppl']:.2f} | bpc={result['bpc']:.4f} | "
+        f"top1={result['top1_acc'] * 100:.2f}% | top5={result['top5_acc'] * 100:.2f}% | "
+        f"saved={out_json}"
+    )
+    return result
+
+
 def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
-    """Chạy toàn bộ vòng đời huấn luyện Pre-training và trả về tóm tắt kết quả."""
+    """Chạy toàn bộ vòng đời huấn luyện Pre-training (hoặc eval-only) và trả về tóm tắt."""
     args = parse_args(argv)
     ctx = setup_distributed()
     stop_flag = GracefulStopFlag()
@@ -781,6 +1156,10 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
 
     try:
         set_seed(args.seed + ctx.rank)
+        if args.eval_only_ckpt is not None:
+            return _run_eval_only_ckpt(args, ctx, start_wall)
+
+        assert args.config is not None
         config = GPTConfig.from_yaml(args.config)
         cfg_overrides = config.to_dict()
         if args.norm_style is not None:
@@ -822,18 +1201,10 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
         raw_model = unwrap_model(model)
         assert isinstance(raw_model, GPT)
 
-        n_params = raw_model.count_parameters(non_embedding=False)
-        n_params_non_wpe = raw_model.count_parameters(non_embedding=True)
-        wte_numel = raw_model.wte.weight.numel()
-        lm_head_extra = 0 if config.tie_weights else raw_model.lm_head.weight.numel()
-        n_params_backbone = n_params_non_wpe - wte_numel - lm_head_extra
+        n_params, n_params_non_wpe, n_params_backbone = _compute_param_breakdown(raw_model)
         git_commit = get_git_commit_short()
         tokens_per_step = args.batch_size * config.block_size * args.grad_accum_steps * ctx.world_size
-        hardware_label = (
-            f"{torch.cuda.get_device_name(ctx.device)} x{ctx.world_size}"
-            if ctx.device.type == "cuda"
-            else "CPU"
-        )
+        hardware_label = _resolve_hardware_label(ctx)
         amp_enabled = bool(args.amp and ctx.device.type == "cuda")
 
         optimizer = configure_optimizer(
@@ -1246,32 +1617,75 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
             if best_ckpt_path.is_file():
                 best_ckpt = torch.load(best_ckpt_path, map_location="cpu", weights_only=False)
                 raw_model.load_state_dict(strip_state_dict_prefixes(best_ckpt["model_state_dict"]))
-            test_avg_nll, test_total_nats, test_tokens = evaluate_split(
-                model,
-                test_data,
-                batch_size=args.batch_size,
-                block_size=config.block_size,
-                max_batches=0,
-                device=ctx.device,
-                use_amp=amp_enabled,
-                ctx=ctx,
-            )
-            test_ppl = compute_ppl(test_avg_nll)
-            if ctx.is_master:
-                total_chars, char_note = count_test_chars(test_bin, args.data_dir)
-                test_bpc = compute_bpc(test_total_nats, total_chars)
-                test_summary = {
-                    "test_loss": test_avg_nll,
-                    "test_ppl": test_ppl,
-                    "test_bpc": test_bpc,
-                    "test_tokens": test_tokens,
-                    "test_total_chars": total_chars,
-                    "char_note": char_note,
-                }
-                print(
-                    f"[Test] loss={test_avg_nll:.4f} | ppl={test_ppl:.4f} | "
-                    f"bpc={test_bpc:.4f} | ({char_note})"
+            if args.eval_accuracy:
+                ext = evaluate_split_extended(
+                    model,
+                    test_data,
+                    batch_size=args.batch_size,
+                    block_size=config.block_size,
+                    max_batches=0,
+                    device=ctx.device,
+                    use_amp=amp_enabled,
+                    ctx=ctx,
+                    bootstrap_resamples=args.bootstrap_resamples,
+                    bootstrap_seed=args.seed,
                 )
+                if ctx.is_master:
+                    total_chars, char_note = count_test_chars(test_bin, args.data_dir)
+                    test_bpc, test_bpc_ci95 = _compute_bpc_with_ci(
+                        ext["avg_nll_nats"],
+                        ext["loss_ci95"],
+                        ext["total_tokens"],
+                        total_chars,
+                    )
+                    test_summary = {
+                        "test_loss": ext["avg_nll_nats"],
+                        "test_loss_ci95": ext["loss_ci95"],
+                        "test_ppl": ext["ppl"],
+                        "test_ppl_ci95": ext["ppl_ci95"],
+                        "test_bpc": test_bpc,
+                        "test_bpc_ci95": test_bpc_ci95,
+                        "test_top1_acc": ext["top1_acc"],
+                        "test_top1_acc_ci95": ext["top1_acc_ci95"],
+                        "test_top5_acc": ext["top5_acc"],
+                        "test_top5_acc_ci95": ext["top5_acc_ci95"],
+                        "test_tokens": ext["total_tokens"],
+                        "test_num_blocks": ext["num_blocks"],
+                        "test_total_chars": total_chars,
+                        "char_note": char_note,
+                    }
+                    print(
+                        f"[Test] loss={ext['avg_nll_nats']:.4f} | ppl={ext['ppl']:.4f} | "
+                        f"bpc={test_bpc:.4f} | top1={ext['top1_acc'] * 100:.2f}% | "
+                        f"top5={ext['top5_acc'] * 100:.2f}% | ({char_note})"
+                    )
+            else:
+                test_avg_nll, test_total_nats, test_tokens = evaluate_split(
+                    model,
+                    test_data,
+                    batch_size=args.batch_size,
+                    block_size=config.block_size,
+                    max_batches=0,
+                    device=ctx.device,
+                    use_amp=amp_enabled,
+                    ctx=ctx,
+                )
+                test_ppl = compute_ppl(test_avg_nll)
+                if ctx.is_master:
+                    total_chars, char_note = count_test_chars(test_bin, args.data_dir)
+                    test_bpc = compute_bpc(test_total_nats, total_chars)
+                    test_summary = {
+                        "test_loss": test_avg_nll,
+                        "test_ppl": test_ppl,
+                        "test_bpc": test_bpc,
+                        "test_tokens": test_tokens,
+                        "test_total_chars": total_chars,
+                        "char_note": char_note,
+                    }
+                    print(
+                        f"[Test] loss={test_avg_nll:.4f} | ppl={test_ppl:.4f} | "
+                        f"bpc={test_bpc:.4f} | ({char_note})"
+                    )
 
         if ctx.is_master:
             _sync_artifacts_to_hf(

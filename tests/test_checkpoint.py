@@ -30,6 +30,8 @@ from src.train.train_lm import (
     close_token_array,
     compute_data_fingerprint,
     configure_optimizer,
+    evaluate_split,
+    evaluate_split_extended,
     get_lr,
     load_token_array,
     open_token_memmap,
@@ -567,6 +569,136 @@ def test_ablation_cli_overrides_and_manifest_metrics(tmp_path: Path) -> None:
     assert reloaded.config.norm_style == "post"
     assert reloaded.config.tie_weights is False
     assert reloaded.config.scale_residual_init is False
+
+
+def test_eval_only_ckpt_top1_top5_and_bootstrap_ci(tmp_path: Path) -> None:
+    """Kiểm chứng --eval_only_ckpt đo đúng loss, PPL, BPC, Top-1/Top-5 và 95% Bootstrap CI."""
+    data_dir, cfg_path = _create_tiny_dataset_and_config(tmp_path, vocab_size=64, block_size=16)
+    out_dir = tmp_path / "ckpts"
+    log_dir = tmp_path / "logs"
+
+    train(
+        [
+            "--config", str(cfg_path),
+            "--data_dir", str(data_dir),
+            "--out_dir", str(out_dir),
+            "--log_dir", str(log_dir),
+            "--batch_size", "2",
+            "--grad_accum_steps", "1",
+            "--max_steps", "3",
+            "--lr", "1e-3",
+            "--eval_interval", "3",
+            "--eval_iters", "2",
+            "--save_interval", "3",
+            "--no_tensorboard",
+            "--no_eval_test",
+        ]
+    )
+
+    ckpt_path = out_dir / "ckpt_best.pt"
+    eval_model = load_gpt_from_checkpoint(ckpt_path, map_location="cpu")
+    ctx = DistributedContext(rank=0, local_rank=0, world_size=1, is_distributed=False, is_master=True)
+    avg_nll, _, total_toks = evaluate_split(
+        eval_model,
+        data_dir / "test.bin",
+        batch_size=2,
+        block_size=16,
+        max_batches=0,
+        device=torch.device("cpu"),
+        use_amp=False,
+        ctx=ctx,
+    )
+    ext = evaluate_split_extended(
+        eval_model,
+        data_dir / "test.bin",
+        batch_size=2,
+        block_size=16,
+        max_batches=0,
+        device=torch.device("cpu"),
+        use_amp=False,
+        ctx=ctx,
+        bootstrap_resamples=120,
+        bootstrap_seed=42,
+    )
+    assert math.isclose(ext["avg_nll_nats"], avg_nll, rel_tol=1e-5, abs_tol=1e-5)
+    assert ext["total_tokens"] == total_toks
+    assert 0.0 <= ext["top1_acc"] <= ext["top5_acc"] <= 1.0
+    assert ext["loss_ci95"][0] <= ext["avg_nll_nats"] <= ext["loss_ci95"][1]
+    assert ext["top1_acc_ci95"][0] <= ext["top1_acc"] <= ext["top1_acc_ci95"][1]
+    assert ext["top5_acc_ci95"][0] <= ext["top5_acc"] <= ext["top5_acc_ci95"][1]
+
+    eval_json = tmp_path / "eval_only_out.json"
+    eval_summary = train(
+        [
+            "--eval_only_ckpt", str(ckpt_path),
+            "--eval_split", "test",
+            "--data_dir", str(data_dir),
+            "--eval_out_json", str(eval_json),
+            "--run_name", "tiny_eval_only",
+            "--batch_size", "2",
+            "--bootstrap_resamples", "120",
+            "--seed", "42",
+        ]
+    )
+    assert eval_json.is_file()
+    saved = json.loads(eval_json.read_text(encoding="utf-8"))
+    assert saved["run_id"] == "tiny_eval_only"
+    assert math.isclose(saved["loss"], avg_nll, rel_tol=1e-5, abs_tol=1e-5)
+    assert saved["bpc_ci95"][0] <= saved["bpc"] <= saved["bpc_ci95"][1]
+    assert saved["ppl_ci95"][0] <= saved["ppl"] <= saved["ppl_ci95"][1]
+    assert eval_summary["num_blocks"] == ext["num_blocks"]
+
+    with pytest.raises(FileNotFoundError, match="Không tìm thấy checkpoint"):
+        train(["--eval_only_ckpt", str(tmp_path / "missing.pt"), "--data_dir", str(data_dir)])
+
+    (data_dir / "test.bin").unlink()
+    with pytest.raises(FileNotFoundError, match="Thiếu tệp dữ liệu"):
+        train(["--eval_only_ckpt", str(ckpt_path), "--eval_split", "test", "--data_dir", str(data_dir)])
+
+
+def test_train_with_eval_accuracy_flag(tmp_path: Path) -> None:
+    """Kiểm chứng cờ --eval_accuracy ghi Top-1/Top-5 và 95% Bootstrap CI vào run_manifest.json."""
+    data_dir, cfg_path = _create_tiny_dataset_and_config(tmp_path, vocab_size=64, block_size=16)
+    out_dir = tmp_path / "acc_out"
+    log_dir = tmp_path / "acc_log"
+
+    summary = train(
+        [
+            "--config", str(cfg_path),
+            "--data_dir", str(data_dir),
+            "--out_dir", str(out_dir),
+            "--log_dir", str(log_dir),
+            "--run_name", "test_eval_acc",
+            "--batch_size", "2",
+            "--grad_accum_steps", "1",
+            "--max_steps", "2",
+            "--eval_interval", "2",
+            "--eval_iters", "2",
+            "--save_interval", "2",
+            "--eval_accuracy",
+            "--bootstrap_resamples", "100",
+            "--max_wall_hours", "0",
+            "--no_tensorboard",
+        ]
+    )
+
+    test_m = summary["test_metrics"]
+    for key in (
+        "test_loss",
+        "test_loss_ci95",
+        "test_ppl",
+        "test_ppl_ci95",
+        "test_bpc",
+        "test_bpc_ci95",
+        "test_top1_acc",
+        "test_top1_acc_ci95",
+        "test_top5_acc",
+        "test_top5_acc_ci95",
+    ):
+        assert key in test_m, f"Thiếu trường '{key}' trong test_metrics!"
+    assert 0.0 <= test_m["test_top1_acc"] <= test_m["test_top5_acc"] <= 1.0
+    assert test_m["test_ppl_ci95"][0] <= test_m["test_ppl"] <= test_m["test_ppl_ci95"][1]
+
 
 
 

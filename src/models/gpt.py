@@ -964,10 +964,12 @@ class GPT(nn.Module):
 
 
 _STANDARD_HEADS_BY_EMBD = {
+    64: 2,
     128: 4,
     192: 6,
     256: 8,
     384: 6,
+    512: 8,
 }
 
 

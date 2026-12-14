@@ -222,11 +222,14 @@ def test_param_count() -> None:
 @pytest.mark.parametrize(
     ("yaml_name", "min_params", "max_params", "n_layer", "n_head", "n_embd"),
     [
+        ("gpt_1_3m.yaml", 1_250_000, 1_280_000, 4, 2, 64),
         ("gpt_3m.yaml", 2_850_000, 2_980_000, 4, 4, 128),
         ("gpt_6m.yaml", 5_800_000, 5_920_000, 6, 6, 192),
         ("gpt_10m.yaml", 10_500_000, 10_620_000, 8, 8, 256),
+        ("gpt_14m.yaml", 13_680_000, 13_730_000, 12, 8, 256),
         ("gpt_20m.yaml", 20_500_000, 20_620_000, 8, 6, 384),
         ("gpt_27m.yaml", 27_580_000, 27_700_000, 12, 6, 384),
+        ("gpt_46m.yaml", 46_250_000, 46_320_000, 12, 8, 512),
     ],
 )
 def test_param_count_yaml_configs(
@@ -237,7 +240,7 @@ def test_param_count_yaml_configs(
     n_head: int,
     n_embd: int,
 ) -> None:
-    """Kiểm chứng nạp 5 file YAML (3M–27M), khởi tạo GPT và khớp khoảng tham số mục tiêu."""
+    """Kiểm chứng nạp các file YAML Scaling Law (1.3M–46M), khởi tạo GPT và khớp khoảng tham số."""
     config = GPTConfig.from_yaml(CONFIGS_DIR / yaml_name)
     assert config.vocab_size == 16384
     assert config.block_size == 256

@@ -99,10 +99,12 @@ Toàn bộ kết quả định lượng dưới đây được ghi nhận nguyê
 
 | Mô hình | Số tham số | Token huấn luyện | Phần cứng | Val Loss | Test Loss | Test PPL ($\downarrow$) | Test BPC ($\downarrow$) |
 | :--- | ---: | ---: | :--- | :---: | :---: | :---: | :---: |
-| **3-gram Kneser-Ney** ($d=0.75$) | — | 220,188,513 | Kaggle CPU | — | 4.0976 | 60.20 | 1.5975 |
+| **3-gram Kneser-Ney** ($d=0.75$) | — | 220,188,513 | Kaggle CPU | 4.1185 *(PPL: 61.46)* | 4.0976 | 60.20 | 1.5975 |
 | **LSTM 2 tầng** (`E=512, H=512`) | 12,591,104 | 81,920,000 | 1× Tesla T4 | 4.9452 | 4.9325 | 138.73 | 1.9230 |
 | **Mini-GPT 20M** *(Pre-train 2 epochs)* | **20,552,064** | **440,401,920** | 2× Tesla T4 (DDP) | **3.2415** *(C: 3.2013)* | **3.1789** | **24.02** | **1.2393** *(C: 1.2394)* |
 | **Mini-GPT 20M** *(Sau SFT 3 epochs)* | 20,552,064 | 3,000 steps (`vi-alpaca`) | 1× Tesla T4 | **2.3438** *(từ 2.8363)* | — | *(Val PPL: 10.42)* | — |
+
+> **Lưu ý so sánh công bằng:** Mô hình cơ sở **LSTM 2 tầng** mới huấn luyện qua `81,920,000` tokens (`< 1 epoch`, `5,000` bước trên `1× Tesla T4`) do đặc thù tuần tự BPTT, thấp hơn ngân sách `440,401,920` tokens (`2 epochs`) của **Mini-GPT 20M**.
 
 <p align="center">
   <img src="report/figures/training_curves.png" alt="Đường cong huấn luyện LSTM vs Mini-GPT vs 3-gram" width="49%" />
@@ -121,8 +123,11 @@ Cả 5 cấu hình được huấn luyện bình đẳng trên cùng tập `trai
 | **GPT-20M** *(1 epoch)* | 20,552,064 | 14,162,304 | 3.4271 | 3.3647 | 28.92 | 1.3118 | 2,068.27s (0.57h) |
 | **GPT-27M** | 27,633,024 | 21,243,264 | **3.3550** | **3.2921** | **26.90** | **1.2835** | 2,884.90s (0.80h) |
 
-- Khớp quy luật lũy thừa trên `results/week4_scaling_summary.csv`:
-  $$L(N_{\text{total}}) = 26.32 \cdot N_{\text{total}}^{-0.1221} \quad (R^2 = 0.9876), \qquad L(N_{\text{backbone}}) = 13.65 \cdot N_{\text{backbone}}^{-0.0848} \quad (R^2 = 0.9974)$$
+- **Khớp quy luật lũy thừa 2 tham số** (`results/week4_scaling_summary.csv`):
+  $$L(N_{\text{total}}) = 26.32 \cdot N_{\text{total}}^{-0.1221} \quad (R^2_{\log} = 0.9876,\ \alpha\text{ 95\% CI: } [0.1105, 0.1339]), \qquad L(N_{\text{bb}}) = 13.65 \cdot N_{\text{bb}}^{-0.0848} \quad (R^2_{\log} = 0.9974,\ \alpha\text{ 95\% CI: } [0.0812, 0.0884])$$
+- **Kiểm định quá khớp (*Leave-One-Out CV*) giữa 2 tham số và 3 tham số ($L(N) = a \cdot N^{-\alpha} + c$, $c \ge 0$):**
+  - Theo **`N_backbone` (kết quả chính, ổn định nhất):** hàm 2 tham số (`OLS log` $13.65 \cdot N_{\text{bb}}^{-0.0848}$; `curve_fit` $13.75 \cdot N_{\text{bb}}^{-0.0852}$) đạt sai số kiểm định chéo **`LOO-CV RMSE = 0.03108` thấp nhất** ($\alpha_{\text{LOO}} \in [0.0829, 0.0878]$). Ngược lại, thêm ẩn $c$ (`20.82 · N_bb^{-0.1503} + 1.6282`) chỉ giảm `in-RMSE` (`0.01750 → 0.01280`) nhưng làm **`LOO-CV RMSE` tăng vọt gấp 2.7× lên `0.08464`** ($\alpha_{\text{LOO}} \in [0.0952, 0.3298]$, $c_{\text{LOO}} \in [0.297, 2.664]$) $\Rightarrow$ overfit rõ rệt khi chỉ có `5` điểm.
+  - Theo **`N_total` (phân tích bổ trợ độ cong):** do tỷ trọng ma trận `wte` ($V = 16{,}384$) làm cong đường `log-log`, hàm 2 tham số bị underfit (`LOO-CV RMSE = 0.08620`, ngoại suy `27M` lệch `-0.0915`), còn hàm 3 tham số (`1555.68 · N^{-0.4612} + 2.7106`, $R^2 = 0.9997$, `in-RMSE = 0.00702`) giảm mạnh **`LOO-CV RMSE` còn `0.04474`** (ngoại suy `27M` còn `-0.0189`). Tuy nhiên, với 5 điểm cho 3 ẩn (`df = 2`), `in-RMSE` lạc quan hơn `6.4×` so với `LOO-CV` và `c = 2.7106` là sàn bão hòa của **ngân sách `1 epoch` (`220.2M` tokens)** (thực tế `GPT-20M × 2 epochs` đã hạ xuống `3.1789`). Để mở rộng lên `8` điểm (`df = 5`), repo đã bổ sung sẵn [`configs/gpt_1_3m.yaml`](configs/gpt_1_3m.yaml), [`configs/gpt_14m.yaml`](configs/gpt_14m.yaml), [`configs/gpt_46m.yaml`](configs/gpt_46m.yaml) cùng Cell `6D` trong [`notebooks/kaggle_runner.ipynb`](notebooks/kaggle_runner.ipynb).
 
 ### 4.3. Nghiên cứu Phân rã Kiến trúc (Micro-Ablation `GPT-3M`) & Vocab Ablation (`8k` vs `16k`)
 
@@ -149,7 +154,12 @@ Cả 5 cấu hình được huấn luyện bình đẳng trên cùng tập `trai
 - **Chất lượng sinh trên 50 prompt chuẩn (`max_new_tokens = 80`, `T = 0.8, k = 40, p = 0.9, seed = 42`):**
   - `LSTM 2 tầng` ([lstm_gen_eval.json](results/lstm_gen_eval.json)): `Distinct-1 = 0.2445` | `Distinct-2 = 0.6356` | `Rep-4 = 0.0258`
   - `Mini-GPT 20M (Pre-train)` ([gpt_gen_eval.json](results/gpt_gen_eval.json)): **`Distinct-1 = 0.2842`** | **`Distinct-2 = 0.6553`** | `Rep-4 = 0.1174`
-  - `Mini-GPT 20M (Sau SFT, sft_format)` ([gpt_sft_gen_eval.json](results/gpt_sft_gen_eval.json)): `Distinct-1 = 0.2815` | `Distinct-2 = 0.5895` | `Rep-4 = 0.2108` *(tuân thủ khuôn `<|user|>...<|assistant|>` và biết dừng đúng lúc tại `<|endoftext|>`; ở cấu hình batch `generate_eval.py` với `T=0.8, k=40, p=0.9`, `seed=42` toàn cục, câu #11 vẫn xuất hiện lệch sự kiện `"Thành phố Hồ Chí Minh."` như phân tích ảo giác ở Slide trang 13, trong khi ở chế độ Auto-Tune trọng tâm trên `app.py` với `T=0.35, Min-p=0.08, penalize_prompt=False` token `'·Hà'` chiếm `58.67%` xác suất và mô hình đáp đúng `"Thủ đô của Việt Nam là Hà Nội."`)*
+  - `Mini-GPT 20M (Sau SFT, sft_format)` ([gpt_sft_gen_eval.json](results/gpt_sft_gen_eval.json)): `Distinct-1 = 0.2815` | `Distinct-2 = 0.5895` | `Rep-4 = 0.2108` *(tuân thủ khuôn `<|user|>...<|assistant|>` và biết dừng đúng lúc tại `<|endoftext|>`; ở cấu hình batch `generate_eval.py` với `T=0.8, k=40, p=0.9`, `seed=42` toàn cục, câu #11 vẫn xuất hiện lệch sự kiện `"Thành phố Hồ Chí Minh."` như phân tích ảo giác ở Slide trang 13, trong khi ở chế độ Auto-Tune trọng tâm trên `app.py` với `T=0.35, Min-p=0.10, penalize_prompt=False` mô hình đáp đúng `"Thủ đô của Việt Nam là Hà Nội."`)*
+- **Bootstrap 95% CI & Kiểm định Wilcoxon–Holm trên từng prompt (bộ 50 prompt đóng băng):**
+  - `LSTM`: `Distinct-2 = 0.9442` (`[0.9291, 0.9573]`), `Rep-4 = 0.0057` (`[0.0015, 0.0122]`). `Pre-train`: `Distinct-2 = 0.7704` (`[0.7209, 0.8173]`), `Rep-4 = 0.1062` (`[0.0672, 0.1512]`). `Sau SFT`: `Distinct-2 = 0.7504` (`[0.6961, 0.8015]`), `Rep-4 = 0.1561` (`[0.1093, 0.2069]`).
+  - Khác biệt giữa `Pre-train`/`Sau SFT` với `LSTM` đều có ý nghĩa thống kê ($p_{\text{Holm}} < 2 \times 10^{-6}$); trước khi bật chống lặp, chênh lệch `Rep-4` trung bình giữa `Sau SFT` và `Pre-train` chưa đạt ngưỡng ý nghĩa ($p_{\text{Holm}} = 0.168$).
+- **Thử nghiệm chống lặp có hệ thống trên cả 50 prompt (`T=0.8, k=40, p=0.9, max=80, penalize_prompt=False`):**
+  - Trên **Sau SFT**, bổ sung `RP = 1.15–1.20` + `no_repeat_ngram_size = 3` kéo `corpus Rep-4` từ **`0.2130` → `0.0271`** (giảm gần `8×`, `corpus Distinct-2`: `0.5803 → 0.8020`) và đưa tỷ lệ lặp 4-gram trong từng câu về **`0.0000`** ($p_{\text{Holm}} = 2.50 \times 10^{-7}$); trên **Trước SFT**, `RP=1.15 + ng=3` đưa `corpus Rep-4` từ `0.0826 → 0.0058` (từng câu **`0.0000`**, $p_{\text{Holm}} = 8.83 \times 10^{-7}$).
 - **Lưới Sampling 12 cấu hình tách biến trên GPT-20M (`max_new_tokens = 128`, 600 mẫu):**
   - `Greedy (T=0.0)`: thoái hóa lặp cụm nặng (`Distinct-1 = 0.0779`, `Rep-4 = 0.8091`).
   - `T = 1.0` (tắt `k, p`): giảm lặp hơn 160 lần (`Rep-4 = 0.0050`, `Distinct-2 = 0.8953`).
@@ -166,15 +176,22 @@ Cả 5 cấu hình được huấn luyện bình đẳng trên cùng tập `trai
   <img src="report/figures/attention_maps.png" alt="Bản đồ nhiệt Causal Self-Attention tiếng Việt trên các Head tiêu biểu" width="49%" />
 </p>
 
-### 4.5. Đánh giá Định tính Con người (Human Evaluation — `50` prompt, `3` người chấm)
+### 4.5. Đánh giá Định tính Con người (Human Evaluation — `50` prompt, `3` thành viên chấm mù ẩn danh)
 
-Kết quả chấm mù 3 người chấm độc lập (thang điểm `1–4`) và phân loại lỗi trên tập `50` prompt chuẩn:
+Kết quả chấm mù 3 người chấm độc lập *(là 3 thành viên trong nhóm chấm ẩn danh trên 150 mẫu trộn ngẫu nhiên, thang điểm `1–5` cho Fluency / Coherence / Grammar)*:
+- **Độ đồng thuận liên người chấm (mức chấp nhận được, $\alpha \in [0.667, 0.800]$):** Krippendorff's $\alpha$ theo tiêu chí: **Fluency `0.7488`**, **Coherence `0.6647`**, **Grammar `0.7284`** (`Within-1 Agreement = 94.00%–99.33%`, Pearson $r = 0.69\text{–}0.80$).
 
-| Mô hình | Điểm trung bình ($\uparrow$) | Độ đồng thuận Krippendorff's $\alpha$ | Lỗi lạc đề / Drift Wiki | Lỗi lạc đề (`Off-topic`) | Lỗi ngữ pháp (`Grammar`) | Lặp (`Repetition`) | Ảo giác (`Hallucination`) |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **LSTM 2 tầng** | `1.34 ± 0.61` | `0.7488` | — | `74%` | `78%` | `64%` | — |
-| **Mini-GPT 20M (Pre-train)** | `2.00 ± 0.90` | `0.6647` | `42%` | — | `2%` | `68%` | `16%` |
-| **Mini-GPT 20M (Sau SFT)** | **`2.33 ± 0.98`** | `0.7284` | **`0%`** *(khử hoàn toàn)* | **`26%`** | **`8%`** | `64%` | `16%` |
+| Mô hình | Điểm TB chung ($\uparrow$) | Fluency / Coherence / Grammar | Nhiễm Wiki | Lạc đề (`Off-topic`) | Lỗi ngữ pháp | Lặp từ/cụm | Dừng sớm | Ảo giác (`Hallucination`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **LSTM 2 tầng** | `1.34 ± 0.61` | `1.27` / `1.03` / `1.72` | `32%` | `94%` | `78%` | `6%` | `12%` | `2%` |
+| **Mini-GPT 20M (Pre-train)** | `2.00 ± 0.90` | `2.00` / `1.29` / `2.70` | `42%` | `74%` | `2%` | `64%` | `24%` | `6%` |
+| **Mini-GPT 20M (Sau SFT)** | **`2.33 ± 0.98`** | `2.19` / `1.77` / `3.01` | **`0%`** *(triệt tiêu)* | **`26%`** | `8%` | `68%` | `16%` | `16%` |
+
+- **Giới hạn nghiên cứu (*Limitations*):**
+  1. **Người chấm nội bộ:** 3 giám khảo chấm mù là 3 thành viên trong nhóm (tiềm ẩn thiên lệch nội bộ dù đã ẩn danh mã mô hình và đạt $\alpha \in [0.66, 0.75]$).
+  2. **Chênh ngân sách LSTM:** LSTM 2 tầng chỉ huấn luyện `81.92M` token (`< 1 epoch`) do tốc độ BPTT tuần tự trên `1× T4`.
+  3. **Vocab Ablation Pilot:** Cặp `8k` vs `16k` mới chạy thử nghiệm `300` bước CPU trên `128` tài liệu test (`366,348` ký tự NFC).
+  4. **Quy mô mô hình & ngữ cảnh:** Dung lượng `20.55M` tham số và `block_size = 256` giới hạn khả năng suy luận đa bước và ghi nhớ tri thức hiếm (`16%` ảo giác sau SFT).
 
 ---
 
@@ -187,7 +204,7 @@ mini-gpt-vi/
 ├── pyproject.toml                      # Khai báo package và phụ thuộc cốt lõi
 ├── requirements.txt                    # Danh sách thư viện cài đặt (PyTorch, tokenizers, gradio, ...)
 ├── configs/
-│   ├── gpt_{3m,6m,10m,20m,27m}.yaml    # 5 cấu hình Scaling Law của Mini-GPT
+│   ├── gpt_{1_3m,3m,6m,10m,14m,20m,27m,46m}.yaml # 5 mốc chuẩn + 3 mốc mở rộng Scaling Law (B)
 │   └── gpt_3m_vocab8k.yaml             # Cấu hình Pilot Vocab Ablation V=8,192 (A)
 ├── docs/
 │   ├── 02_data_spec.md                 # Đặc tả dữ liệu, kiểm toán rò rỉ, BPE & SFT (A)
@@ -212,7 +229,7 @@ mini-gpt-vi/
 │   ├── train/                          # train_lm.py (B), sample_grid.py (B), train_lstm.py (C), sft.py, sft_data.py, sft_eval.py & ablation_bpc.py (A)
 │   ├── eval/                           # metrics.py, eval_ngram.py, generate_eval.py, eval_prompts.json (50 câu)
 │   └── analysis/                       # plot_results.py, human_eval.py (C)
-└── tests/                              # 65 kiểm thử đơn vị & tích hợp (CPU)
+└── tests/                              # 70 kiểm thử đơn vị & tích hợp (CPU)
     ├── test_data_pipeline.py           # Làm sạch NFC, MinHash LSH, chia 90/5/5 không rò rỉ
     ├── test_tokenizer.py               # 4 special tokens, round-trip 100 câu, uint16 .bin
     ├── test_sft_masking.py             # Mặt nạ -100 SFT & khói CPU
@@ -238,7 +255,7 @@ pip install -r requirements.txt
 
 ### 6.2. Kiểm chứng nhanh trên mọi máy sạch (`verify`)
 
-Chạy một lệnh duy nhất để kiểm tra toàn bộ **65 unit tests**, self-test `metrics.py`, 4 luồng `--dry_run` của baselines/eval, tái tạo toàn bộ biểu đồ từ [results/](results/) vào thư mục tạm hệ thống (không làm bẩn repo) và đối chiếu bảng số liệu tổng hợp:
+Chạy một lệnh duy nhất để kiểm tra toàn bộ **70 unit tests**, self-test `metrics.py`, 4 luồng `--dry_run` của baselines/eval, tái tạo toàn bộ biểu đồ từ [results/](results/) vào thư mục tạm hệ thống (không làm bẩn repo) và đối chiếu bảng số liệu tổng hợp:
 
 ```bash
 bash reproduce_results.sh
