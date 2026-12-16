@@ -1,0 +1,36 @@
+name: Role B CI
+
+on:
+  push:
+    branches: ["main", "b/**"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  lint-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.1.0"
+          pip install -e ".[demo,dev,serving]"
+
+      - name: Ruff lint (Role B + serving)
+        run: |
+          ruff check app.py src/models/gpt.py src/train/train_lm.py src/train/sample_grid.py serving tests/test_gpt.py tests/test_checkpoint.py tests/test_sampling.py tests/test_app.py tests/test_reproduce_script.py tests/test_v2_system.py
+
+      - name: Pytest suite (CPU)
+        run: |
+          pytest -q
+
+      - name: Validate Compose & Web JS syntax
+        run: |
+          node --check web/app.js
+          docker compose config --quiet

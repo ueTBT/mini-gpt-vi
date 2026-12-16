@@ -1,0 +1,60 @@
+# syntax=docker/dockerfile:1
+
+FROM python:3.11.11-slim AS builder
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+RUN pip install --upgrade pip && \
+    pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.1.0"
+
+RUN pip install \
+      "numpy>=1.24.0" \
+      "tokenizers>=0.15.0,<1.0.0" \
+      "pyyaml>=6.0" \
+      "huggingface_hub>=0.20.0" \
+      "safetensors>=0.4.0" \
+      "fastapi>=0.115.0" \
+      "uvicorn[standard]>=0.30.0" \
+      "pydantic>=2.7.0"
+
+
+FROM python:3.11.11-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH" \
+    HF_HOME="/home/appuser/.cache/huggingface" \
+    MINIGPT_SERVING_CONFIG="/app/configs/serving.yaml"
+
+RUN groupadd --gid 1000 appuser && \
+    useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash appuser
+
+COPY --from=builder /opt/venv /opt/venv
+
+WORKDIR /app
+
+COPY --chown=appuser:appuser src/__init__.py src/__init__.py
+COPY --chown=appuser:appuser src/models/__init__.py src/models/__init__.py
+COPY --chown=appuser:appuser src/models/gpt.py src/models/gpt.py
+COPY --chown=appuser:appuser src/tokenizer/__init__.py src/tokenizer/__init__.py
+COPY --chown=appuser:appuser src/tokenizer/bpe.py src/tokenizer/bpe.py
+COPY --chown=appuser:appuser serving/ serving/
+COPY --chown=appuser:appuser configs/serving.yaml configs/serving.yaml
+COPY --chown=appuser:appuser web/ web/
+
+RUN mkdir -p /home/appuser/.cache/huggingface /app/checkpoints && \
+    chown -R appuser:appuser /home/appuser /app/checkpoints
+
+USER appuser
+
+EXPOSE 8000
+
+HEALTHCHECK --interval=20s --timeout=5s --start-period=60s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()"
+
+CMD ["uvicorn", "serving.api:app", "--host", "0.0.0.0", "--port", "8000"]

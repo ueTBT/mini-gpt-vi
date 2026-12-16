@@ -233,6 +233,7 @@ results/
 *.pt
 *.pth
 *.ckpt
+*.safetensors
 *.txt
 !requirements.txt
 *.jsonl
