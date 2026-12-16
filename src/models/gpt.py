@@ -12,7 +12,7 @@ import math
 import os
 import pickle
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
@@ -28,6 +28,7 @@ __all__ = [
     "CausalSelfAttention",
     "GPTConfig",
     "RMSNorm",
+    "StaticKVCache",
     "SwiGLUMLP",
     "TransformerBlock",
     "apply_rope",
@@ -219,6 +220,93 @@ def apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.T
     return torch.cat((x1 * cos - x2 * sin, x1 * sin + x2 * cos), dim=-1)
 
 
+class StaticKVCache:
+    """Bộ đệm KV-Cache tĩnh kích thước cố định cho suy luận ``eval()`` không cấp phát lại."""
+
+    def __init__(
+        self,
+        *,
+        batch_size: int,
+        n_layers: int,
+        n_kv_heads: int,
+        max_seq_len: int,
+        head_dim: int,
+        dtype: torch.dtype = torch.float32,
+        device: torch.device | str = "cpu",
+    ) -> None:
+        self.batch_size = int(batch_size)
+        self.n_layers = int(n_layers)
+        self.n_kv_heads = int(n_kv_heads)
+        self.max_seq_len = int(max_seq_len)
+        self.head_dim = int(head_dim)
+        self.dtype = dtype
+        self.device = torch.device(device)
+        self.seq_len = 0
+        shape = (self.batch_size, self.n_kv_heads, self.max_seq_len, self.head_dim)
+        self.k_caches: list[torch.Tensor] = [
+            torch.zeros(shape, dtype=self.dtype, device=self.device)
+            for _ in range(self.n_layers)
+        ]
+        self.v_caches: list[torch.Tensor] = [
+            torch.zeros(shape, dtype=self.dtype, device=self.device)
+            for _ in range(self.n_layers)
+        ]
+        self.key_positions = torch.arange(
+            self.max_seq_len, dtype=torch.long, device=self.device
+        ).view(1, 1, 1, -1)
+        self.pos_arange = torch.arange(self.max_seq_len, dtype=torch.long, device=self.device)
+
+    def reset(self) -> None:
+        """Đưa bộ đệm về trạng thái rỗng ban đầu."""
+        self.seq_len = 0
+        for k_buf, v_buf in zip(self.k_caches, self.v_caches, strict=True):
+            k_buf.zero_()
+            v_buf.zero_()
+
+    def update(
+        self,
+        layer_idx: int,
+        k_new: torch.Tensor,
+        v_new: torch.Tensor,
+        cache_pos: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Ghi đè in-place theo ``cache_pos`` và trả về trọn bộ đệm tĩnh của tầng."""
+        k_buf = self.k_caches[layer_idx]
+        v_buf = self.v_caches[layer_idx]
+        k_buf.index_copy_(2, cache_pos, k_new.to(k_buf.dtype))
+        v_buf.index_copy_(2, cache_pos, v_new.to(v_buf.dtype))
+        return k_buf, v_buf
+
+    def expand_batch(
+        self, new_batch_size: int, valid_len: int | None = None
+    ) -> StaticKVCache:
+        """Nhân bản bộ đệm từ ``batch=1`` (sau Prefill) sang ``new_batch_size`` cho Best-of-N."""
+        if self.batch_size != 1:
+            raise ValueError(
+                f"expand_batch chỉ hỗ trợ nhân bản từ batch_size=1, nhận được {self.batch_size}."
+            )
+        expanded = StaticKVCache(
+            batch_size=new_batch_size,
+            n_layers=self.n_layers,
+            n_kv_heads=self.n_kv_heads,
+            max_seq_len=self.max_seq_len,
+            head_dim=self.head_dim,
+            dtype=self.dtype,
+            device=self.device,
+        )
+        copy_len = self.seq_len if valid_len is None else int(valid_len)
+        expanded.seq_len = copy_len
+        if copy_len > 0:
+            for layer_idx in range(self.n_layers):
+                expanded.k_caches[layer_idx][:, :, :copy_len, :].copy_(
+                    self.k_caches[layer_idx][:, :, :copy_len, :].expand(new_batch_size, -1, -1, -1)
+                )
+                expanded.v_caches[layer_idx][:, :, :copy_len, :].copy_(
+                    self.v_caches[layer_idx][:, :, :copy_len, :].expand(new_batch_size, -1, -1, -1)
+                )
+        return expanded
+
+
 class CausalSelfAttention(nn.Module):
     """Lớp Multi-Head Causal Self-Attention cài đặt tường minh từ ``torch.nn``.
 
@@ -264,6 +352,10 @@ class CausalSelfAttention(nn.Module):
         return_attn_weights: bool = False,
         past_kv: tuple[torch.Tensor, torch.Tensor] | None = None,
         use_cache: bool = False,
+        static_cache: StaticKVCache | None = None,
+        layer_idx: int = 0,
+        cache_pos: torch.Tensor | None = None,
+        static_attn_mask: torch.Tensor | None = None,
     ) -> (
         torch.Tensor
         | tuple[torch.Tensor, torch.Tensor]
@@ -272,22 +364,7 @@ class CausalSelfAttention(nn.Module):
     ):
         """Tính Causal Self-Attention theo công thức Scaled Dot-Product Attention.
 
-        Hỗ trợ bộ đệm khóa-giá trị (KV-Cache) khi sinh chuỗi tự hồi quy nhằm giảm
-        chi phí tính lại các token quá khứ từ bậc hai xuống tuyến tính.
-
-        Args:
-            x: Tensor đầu vào có shape ``(B, T, C)`` với ``C = n_embd``.
-            return_attn_weights: Nếu ``True``, trả về thêm ma trận phân phối attention
-                sau softmax có shape ``(B, n_head, T, T_kv)``.
-            past_kv: Tuple ``(past_k, past_v)`` từ các bước trước, mỗi tensor có
-                shape ``(B, n_head, past_len, head_dim)``.
-            use_cache: Nếu ``True``, trả về kèm ``(k, v)`` đã ghép để tái sử dụng.
-
-        Returns:
-            ``y`` mặc định; hoặc kèm ``attn_weights`` / ``present_kv`` tùy cờ bật.
-
-        Raises:
-            ValueError: Nếu tổng độ dài ``T_kv = past_len + T`` vượt quá ``block_size``.
+        Hỗ trợ cả bộ đệm tĩnh (``StaticKVCache``) lẫn KV-Cache động truyền thống khi suy luận.
         """
         B, T, C = x.size()  # x: (B, T, n_embd)
 
@@ -299,6 +376,39 @@ class CausalSelfAttention(nn.Module):
         q = q.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
         k = k.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
         v = v.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
+
+        if static_cache is not None:
+            if cache_pos is None:
+                raise ValueError("cache_pos là bắt buộc khi sử dụng StaticKVCache.")
+            if self.use_rope:
+                cos = self.rope_cos[cache_pos]
+                sin = self.rope_sin[cache_pos]
+                q = apply_rope(q, cos, sin)
+                k = apply_rope(k, cos, sin)
+            k, v = static_cache.update(layer_idx, k, v, cache_pos)
+
+            if self.use_sdpa and not return_attn_weights:
+                y = F.scaled_dot_product_attention(
+                    q,
+                    k,
+                    v,
+                    attn_mask=static_attn_mask,
+                    dropout_p=0.0,
+                    is_causal=False,
+                )
+                y = y.transpose(1, 2).contiguous().view(B, T, C)
+                return self.resid_dropout(self.c_proj(y))
+
+            att = (q @ k.transpose(-2, -1)) * (1.0 / math.sqrt(self.head_dim))
+            if static_attn_mask is not None:
+                att = att.masked_fill(~static_attn_mask, float("-inf"))
+            attn_weights = F.softmax(att, dim=-1)
+            y = self.attn_dropout(attn_weights) @ v
+            y = y.transpose(1, 2).contiguous().view(B, T, C)
+            y = self.resid_dropout(self.c_proj(y))
+            if return_attn_weights:
+                return y, attn_weights
+            return y
 
         past_len = past_kv[0].size(2) if past_kv is not None else 0
         if past_len + T > self.block_size:
@@ -432,6 +542,10 @@ class TransformerBlock(nn.Module):
         return_attn_weights: bool = False,
         past_kv: tuple[torch.Tensor, torch.Tensor] | None = None,
         use_cache: bool = False,
+        static_cache: StaticKVCache | None = None,
+        layer_idx: int = 0,
+        cache_pos: torch.Tensor | None = None,
+        static_attn_mask: torch.Tensor | None = None,
     ) -> (
         torch.Tensor
         | tuple[torch.Tensor, torch.Tensor]
@@ -445,15 +559,20 @@ class TransformerBlock(nn.Module):
             return_attn_weights=return_attn_weights,
             past_kv=past_kv,
             use_cache=use_cache,
+            static_cache=static_cache,
+            layer_idx=layer_idx,
+            cache_pos=cache_pos,
+            static_attn_mask=static_attn_mask,
         )
 
         attn_weights: torch.Tensor | None = None
         present_kv: tuple[torch.Tensor, torch.Tensor] | None = None
-        if return_attn_weights and use_cache:
+        use_legacy_cache = use_cache and static_cache is None
+        if return_attn_weights and use_legacy_cache:
             attn_out, attn_weights, present_kv = attn_res  # type: ignore[misc]
         elif return_attn_weights:
             attn_out, attn_weights = attn_res  # type: ignore[misc]
-        elif use_cache:
+        elif use_legacy_cache:
             attn_out, present_kv = attn_res  # type: ignore[misc]
         else:
             attn_out = attn_res  # type: ignore[assignment]
@@ -465,13 +584,13 @@ class TransformerBlock(nn.Module):
             x = self.ln_1(x + attn_out)
             x = self.ln_2(x + self.mlp(x))
 
-        if return_attn_weights and use_cache:
+        if return_attn_weights and use_legacy_cache:
             assert attn_weights is not None and present_kv is not None
             return x, attn_weights, present_kv
         if return_attn_weights:
             assert attn_weights is not None
             return x, attn_weights
-        if use_cache:
+        if use_legacy_cache:
             assert present_kv is not None
             return x, present_kv
         return x
@@ -502,6 +621,57 @@ class GPT(nn.Module):
 
         # Khởi tạo trọng số theo chuẩn GPT-2
         self.apply(self._init_weights)
+        self._compiled_decode_step: Callable[..., torch.Tensor] | None = None
+        self._compile_status: str = "disabled"
+
+    def configure_compile_decode(
+        self,
+        enabled: bool,
+        *,
+        mode: str = "reduce-overhead",
+        backend: str = "inductor",
+    ) -> str:
+        """Bật/tắt ``torch.compile`` chỉ cho bước decode 1 token dùng Static KV-Cache."""
+        if not enabled:
+            self._compiled_decode_step = None
+            self._compile_status = "disabled"
+            return self._compile_status
+        try:
+            self._compiled_decode_step = torch.compile(
+                self._decode_one_step_eager,
+                mode=mode,
+                backend=backend,
+            )
+            self._compile_status = f"enabled:{backend}:{mode}"
+        except Exception as exc:  # noqa: BLE001
+            self._compiled_decode_step = None
+            self._compile_status = f"fallback_eager:{type(exc).__name__}"
+        return self._compile_status
+
+    def create_static_cache(
+        self,
+        batch_size: int,
+        max_seq_len: int | None = None,
+        *,
+        dtype: torch.dtype | None = None,
+        device: torch.device | str | None = None,
+    ) -> StaticKVCache:
+        """Khởi tạo ``StaticKVCache`` khớp cấu hình mô hình hiện tại."""
+        resolved_max = (
+            self.config.block_size
+            if max_seq_len is None
+            else min(int(max_seq_len), self.config.block_size)
+        )
+        ref_weight = self.wte.weight
+        return StaticKVCache(
+            batch_size=batch_size,
+            n_layers=self.config.n_layer,
+            n_kv_heads=self.config.n_head,
+            max_seq_len=max(1, resolved_max),
+            head_dim=self.config.head_dim,
+            dtype=dtype or ref_weight.dtype,
+            device=device if device is not None else ref_weight.device,
+        )
 
     def _init_weights(self, module: nn.Module) -> None:
         """Khởi tạo trọng số theo chuẩn GPT-2 (Radford et al., 2019).
@@ -534,31 +704,14 @@ class GPT(nn.Module):
         return_attn_weights: bool = False,
         past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None,
         use_cache: bool = False,
+        static_cache: StaticKVCache | None = None,
+        cache_pos: torch.Tensor | None = None,
     ) -> (
         tuple[torch.Tensor, torch.Tensor | None]
         | tuple[torch.Tensor, torch.Tensor | None, list[Any]]
         | tuple[torch.Tensor, torch.Tensor | None, list[torch.Tensor], list[tuple[torch.Tensor, torch.Tensor]]]
     ):
-        """Lan truyền xuôi qua toàn bộ mô hình GPT, tính cross-entropy loss và tùy chọn KV-Cache.
-
-        Args:
-            idx: Tensor chỉ số token đầu vào có shape ``(B, T)``, kiểu số nguyên.
-            targets: Tensor chỉ số token đích có shape ``(B, T)`` hoặc ``None``. Hỗ trợ
-                giá trị ``-100`` để bỏ qua các token prompt trong quá trình SFT.
-            return_attn_weights: Nếu ``True``, trả về thêm danh sách ma trận attention
-                của tất cả ``n_layer`` khối Transformer.
-            past_key_values: Danh sách ``n_layer`` bộ đệm ``(k, v)`` từ các bước trước.
-            use_cache: Nếu ``True``, trả về thêm ``present_key_values`` để suy luận nhanh.
-
-        Returns:
-            - Mặc định (``return_attn_weights=False, use_cache=False``): ``(logits, loss)``.
-            - Khi ``return_attn_weights=True, use_cache=False``: ``(logits, loss, attn_weights)``.
-            - Khi ``return_attn_weights=False, use_cache=True``: ``(logits, loss, present_key_values)``.
-            - Khi bật cả hai: ``(logits, loss, attn_weights, present_key_values)``.
-
-        Raises:
-            ValueError: Nếu shape ``idx``/``targets`` không hợp lệ hoặc ``past_len + T > block_size``.
-        """
+        """Lan truyền xuôi qua toàn bộ mô hình GPT, tính cross-entropy loss và tùy chọn KV-Cache."""
         if idx.dim() != 2:
             raise ValueError(
                 f"idx phải là tensor 2 chiều (B, T), nhận được shape {tuple(idx.shape)}."
@@ -567,20 +720,37 @@ class GPT(nn.Module):
         if T < 1:
             raise ValueError(f"Độ dài chuỗi T={T} phải >= 1.")
 
-        past_len = 0
-        if past_key_values is not None:
-            if len(past_key_values) != len(self.blocks):
-                raise ValueError(
-                    f"past_key_values phải có đúng {len(self.blocks)} tầng, "
-                    f"nhận được {len(past_key_values)}."
+        static_attn_mask: torch.Tensor | None = None
+        if static_cache is not None:
+            if self.training or torch.is_grad_enabled():
+                raise RuntimeError(
+                    "StaticKVCache chỉ được dùng trong chế độ eval() và inference_mode()/no_grad()."
                 )
-            past_len = past_key_values[0][0].size(2)
+            if past_key_values is not None:
+                raise ValueError("Không truyền đồng thời past_key_values và static_cache.")
+            if cache_pos is None or cache_pos.dim() != 1 or cache_pos.size(0) != T:
+                raise ValueError(
+                    "cache_pos phải là tensor 1 chiều có độ dài khớp T khi dùng StaticKVCache."
+                )
+            query_positions = cache_pos.view(1, 1, T, 1)
+            static_attn_mask = static_cache.key_positions <= query_positions
+            past_len = 0
+        else:
+            past_len = 0
+            if past_key_values is not None:
+                if len(past_key_values) != len(self.blocks):
+                    raise ValueError(
+                        f"past_key_values phải có đúng {len(self.blocks)} tầng, "
+                        f"nhận được {len(past_key_values)}."
+                    )
+                past_len = past_key_values[0][0].size(2)
 
-        if past_len + T > self.config.block_size:
-            raise ValueError(
-                f"Độ dài chuỗi tích lũy past_len + T = {past_len + T} vượt quá "
-                f"block_size={self.config.block_size}."
-            )
+            if past_len + T > self.config.block_size:
+                raise ValueError(
+                    f"Độ dài chuỗi tích lũy past_len + T = {past_len + T} vượt quá "
+                    f"block_size={self.config.block_size}."
+                )
+
         if targets is not None and targets.shape != idx.shape:
             raise ValueError(
                 f"Shape của targets {tuple(targets.shape)} phải khớp idx {tuple(idx.shape)}."
@@ -588,9 +758,12 @@ class GPT(nn.Module):
 
         tok_emb = self.wte(idx)  # (B, T, n_embd)
         if self.wpe is not None:
-            # Tạo vector chỉ số vị trí [past_len, past_len + T) trên cùng thiết bị với idx
-            pos = torch.arange(past_len, past_len + T, dtype=torch.long, device=idx.device)
-            pos_emb = self.wpe(pos)  # (T, n_embd), tự broadcast theo chiều batch B
+            if static_cache is not None and cache_pos is not None:
+                pos_emb = self.wpe(cache_pos)
+            else:
+                # Tạo vector chỉ số vị trí [past_len, past_len + T) trên cùng thiết bị với idx
+                pos = torch.arange(past_len, past_len + T, dtype=torch.long, device=idx.device)
+                pos_emb = self.wpe(pos)  # (T, n_embd), tự broadcast theo chiều batch B
             x = self.drop(tok_emb + pos_emb)  # (B, T, n_embd)
         else:
             # arch="modern" dùng RoPE xoay Q/K bên trong Attention nên không cộng wpe
@@ -598,22 +771,27 @@ class GPT(nn.Module):
 
         attn_weights_list: list[torch.Tensor] = []
         present_key_values: list[tuple[torch.Tensor, torch.Tensor]] = []
+        use_legacy_cache = use_cache and static_cache is None
         for layer_idx, block in enumerate(self.blocks):
             layer_past = past_key_values[layer_idx] if past_key_values is not None else None
             block_out = block(
                 x,
                 return_attn_weights=return_attn_weights,
                 past_kv=layer_past,
-                use_cache=use_cache,
+                use_cache=use_legacy_cache,
+                static_cache=static_cache,
+                layer_idx=layer_idx,
+                cache_pos=cache_pos,
+                static_attn_mask=static_attn_mask,
             )
-            if return_attn_weights and use_cache:
+            if return_attn_weights and use_legacy_cache:
                 x, attn_weights, present_kv = block_out  # type: ignore[misc]
                 attn_weights_list.append(attn_weights)
                 present_key_values.append(present_kv)
             elif return_attn_weights:
                 x, attn_weights = block_out  # type: ignore[misc]
                 attn_weights_list.append(attn_weights)
-            elif use_cache:
+            elif use_legacy_cache:
                 x, present_kv = block_out  # type: ignore[misc]
                 present_key_values.append(present_kv)
             else:
@@ -631,11 +809,11 @@ class GPT(nn.Module):
                 ignore_index=-100,
             )
 
-        if return_attn_weights and use_cache:
+        if return_attn_weights and use_legacy_cache:
             return logits, loss, attn_weights_list, present_key_values
         if return_attn_weights:
             return logits, loss, attn_weights_list
-        if use_cache:
+        if use_legacy_cache:
             return logits, loss, present_key_values
         return logits, loss
 
@@ -770,7 +948,7 @@ class GPT(nn.Module):
     @staticmethod
     def _filter_sampling_logits(
         next_logits: torch.Tensor,
-        temperature: float,
+        temperature: float | torch.Tensor,
         top_k: int | None,
         top_p: float | None,
         min_p: float | None = None,
@@ -899,14 +1077,62 @@ class GPT(nn.Module):
         finally:
             self.train(was_training)
 
+    def _prefill_step(
+        self,
+        idx: torch.Tensor,
+        static_cache: StaticKVCache,
+        cache_pos: torch.Tensor,
+    ) -> torch.Tensor:
+        """Chạy Prefill toàn bộ prompt một lần và điền sẵn ``StaticKVCache``."""
+        logits, _ = self(idx, static_cache=static_cache, cache_pos=cache_pos)  # type: ignore[misc]
+        static_cache.seq_len = int(idx.size(1))
+        return logits
+
+    def _decode_one_step_eager(
+        self,
+        token_idx: torch.Tensor,
+        static_cache: StaticKVCache,
+        cache_pos: torch.Tensor,
+    ) -> torch.Tensor:
+        """Bước decode 1 token chuẩn eager dùng ``StaticKVCache`` (đích biên dịch cho ``torch.compile``)."""
+        logits, _ = self(token_idx, static_cache=static_cache, cache_pos=cache_pos)  # type: ignore[misc]
+        return logits
+
+    def _decode_one_step(
+        self,
+        token_idx: torch.Tensor,
+        static_cache: StaticKVCache,
+        cache_pos: torch.Tensor,
+    ) -> torch.Tensor:
+        """Thực thi bước decode 1 token qua bản compiled (nếu bật) hoặc eager an toàn."""
+        if self._compiled_decode_step is not None:
+            try:
+                logits = self._compiled_decode_step(token_idx, static_cache, cache_pos)
+                static_cache.seq_len += 1
+                return logits
+            except Exception as exc:  # noqa: BLE001
+                self._compiled_decode_step = None
+                self._compile_status = f"fallback_eager:{type(exc).__name__}"
+        logits = self._decode_one_step_eager(token_idx, static_cache, cache_pos)
+        static_cache.seq_len += 1
+        return logits
+
     def _forward_decode_step(
         self,
         seq: torch.Tensor,
-        past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None,
+        past_key_values: StaticKVCache | list[tuple[torch.Tensor, torch.Tensor]] | None,
         use_cache: bool,
-    ) -> tuple[torch.Tensor, list[tuple[torch.Tensor, torch.Tensor]] | None]:
-        """Chạy một bước forward dùng KV-Cache trong ``block_size`` và cửa sổ trượt khi vượt."""
-        if use_cache and seq.size(1) <= self.config.block_size:
+    ) -> tuple[torch.Tensor, StaticKVCache | list[tuple[torch.Tensor, torch.Tensor]] | None]:
+        """Chạy một bước forward dùng ``StaticKVCache`` (hoặc legacy cache) và cửa sổ trượt khi vượt."""
+        if use_cache and isinstance(past_key_values, StaticKVCache):
+            cur_len = int(seq.size(1))
+            if cur_len <= past_key_values.max_seq_len <= self.config.block_size:
+                if past_key_values.seq_len == 0:
+                    pos = past_key_values.pos_arange[:cur_len]
+                    return self._prefill_step(seq, past_key_values, pos), past_key_values
+                pos = past_key_values.pos_arange[cur_len - 1 : cur_len]
+                return self._decode_one_step(seq[:, -1:], past_key_values, pos), past_key_values
+        elif use_cache and seq.size(1) <= self.config.block_size:
             if past_key_values is None:
                 logits, _, next_past = self(seq, use_cache=True)  # type: ignore[misc]
             else:
@@ -976,13 +1202,13 @@ class GPT(nn.Module):
     def _sample_next_token(
         self,
         next_logits: torch.Tensor,
-        temperature: float,
+        temperature: float | torch.Tensor,
         top_k: int | None,
         top_p: float | None,
         min_p: float | None,
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """Lấy mẫu token tiếp theo từ ``next_logits`` đã lọc (trả ``probs=None`` khi Greedy)."""
-        if temperature <= 0.0:
+        if not isinstance(temperature, torch.Tensor) and temperature <= 0.0:
             return torch.argmax(next_logits, dim=-1, keepdim=True), None
         scaled_logits = self._filter_sampling_logits(
             next_logits, temperature, top_k, top_p, min_p=min_p
@@ -1073,7 +1299,18 @@ class GPT(nn.Module):
             batch_size = out.size(0)
             prompt_len = out.size(1)
             finished = torch.zeros(batch_size, dtype=torch.bool, device=out.device)
-            past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None
+            past_key_values: StaticKVCache | list[tuple[torch.Tensor, torch.Tensor]] | None = None
+            if use_cache and prompt_len <= self.config.block_size:
+                alloc_len = (
+                    self.config.block_size
+                    if self._compiled_decode_step is not None
+                    else min(prompt_len + max_new_tokens, self.config.block_size)
+                )
+                past_key_values = self.create_static_cache(
+                    batch_size=batch_size,
+                    max_seq_len=alloc_len,
+                    device=out.device,
+                )
 
             for _ in range(max_new_tokens):
                 if stop_event is not None and stop_event.is_set():
@@ -1170,7 +1407,18 @@ class GPT(nn.Module):
         prompt_len = out.size(1)
         was_training = self.training
         self.eval()
-        past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None
+        past_key_values: StaticKVCache | list[tuple[torch.Tensor, torch.Tensor]] | None = None
+        if use_cache and prompt_len <= self.config.block_size:
+            alloc_len = (
+                self.config.block_size
+                if self._compiled_decode_step is not None
+                else min(prompt_len + max_new_tokens, self.config.block_size)
+            )
+            past_key_values = self.create_static_cache(
+                batch_size=1,
+                max_seq_len=alloc_len,
+                device=out.device,
+            )
         try:
             for _ in range(max_new_tokens):
                 if stop_event is not None and stop_event.is_set():
@@ -1198,6 +1446,163 @@ class GPT(nn.Module):
                 yield token_id
         finally:
             self.train(was_training)
+
+    @torch.no_grad()
+    def generate_best_of_parallel(
+        self,
+        idx: torch.Tensor,
+        max_new_tokens: int,
+        candidate_configs: Sequence[dict[str, Any]],
+        *,
+        eos_token_id: int | None = None,
+        use_cache: bool = True,
+        stop_event: threading.Event | None = None,
+    ) -> torch.Tensor:
+        """Sinh song song nhiều ứng viên Best-of-N bằng đúng 1 lần Prefill dùng chung.
+
+        Mỗi ứng viên có thể mang bộ siêu tham số sampling và mặt nạ kết thúc ``EOS``
+        riêng biệt, đồng thời chia sẻ trạng thái ``StaticKVCache`` sau bước Prefill ``batch=1``.
+        """
+        if idx.dim() != 2 or idx.size(0) != 1 or idx.size(1) == 0:
+            raise ValueError(
+                f"generate_best_of_parallel yêu cầu idx shape (1, T) với T >= 1, nhận {tuple(idx.shape)}."
+            )
+        if max_new_tokens < 0:
+            raise ValueError(f"max_new_tokens phải >= 0, nhận được {max_new_tokens}.")
+        n_cand = len(candidate_configs)
+        if n_cand < 1:
+            raise ValueError("candidate_configs cần ít nhất 1 cấu hình ứng viên.")
+        for cfg_item in candidate_configs:
+            self._validate_sampling_args(
+                cfg_item.get("top_k"),
+                cfg_item.get("top_p"),
+                float(cfg_item.get("repetition_penalty", 1.0)),
+                min_p=cfg_item.get("min_p"),
+                no_repeat_ngram_size=int(cfg_item.get("no_repeat_ngram_size", 0)),
+            )
+
+        out = idx.expand(n_cand, -1).clone()
+        if max_new_tokens == 0 or (stop_event is not None and stop_event.is_set()):
+            return out
+
+        was_training = self.training
+        self.eval()
+        try:
+            prompt_len = int(idx.size(1))
+            finished = torch.zeros(n_cand, dtype=torch.bool, device=out.device)
+            batch_cache: StaticKVCache | None = None
+
+            # Bước 0: Prefill duy nhất trên batch=1 rồi nhân bản StaticKVCache sang n_cand
+            if use_cache and prompt_len <= self.config.block_size:
+                alloc_len = (
+                    self.config.block_size
+                    if self._compiled_decode_step is not None
+                    else min(prompt_len + max_new_tokens, self.config.block_size)
+                )
+                prefill_cache = self.create_static_cache(
+                    batch_size=1,
+                    max_seq_len=alloc_len,
+                    device=out.device,
+                )
+                pos0 = torch.arange(prompt_len, dtype=torch.long, device=out.device)
+                logits_0 = self._prefill_step(idx, prefill_cache, pos0)
+                batch_cache = prefill_cache.expand_batch(n_cand, valid_len=prompt_len)
+            else:
+                idx_cond = (
+                    idx if prompt_len <= self.config.block_size else idx[:, -self.config.block_size :]
+                )
+                logits_0, _ = self(idx_cond)  # type: ignore[misc]
+
+            cur_logits = logits_0[:, -1:, :].repeat(n_cand, 1, 1)
+
+            shared_specs = {
+                (
+                    float(c.get("repetition_penalty", 1.0)),
+                    int(c.get("no_repeat_ngram_size", 0)),
+                    bool(c.get("penalize_prompt", True)),
+                    bool(c.get("block_prompt_ngrams", False)),
+                    c.get("top_k"),
+                    c.get("top_p"),
+                    c.get("min_p"),
+                )
+                for c in candidate_configs
+            }
+            temps_list = [float(c.get("temperature", 1.0)) for c in candidate_configs]
+            all_greedy = all(t <= 0.0 for t in temps_list)
+            all_sample = all(t > 0.0 for t in temps_list)
+            can_vectorize = len(shared_specs) == 1 and (all_greedy or all_sample)
+            if can_vectorize:
+                v_rep, v_ngram, v_pen_p, v_blk_p, v_topk, v_topp, v_minp = next(iter(shared_specs))
+                vec_temps: float | torch.Tensor = (
+                    0.0
+                    if all_greedy
+                    else torch.tensor(temps_list, dtype=logits_0.dtype, device=out.device).unsqueeze(-1)
+                )
+
+            for step_idx in range(max_new_tokens):
+                if stop_event is not None and stop_event.is_set():
+                    break
+                if step_idx > 0:
+                    cur_logits, next_cache = self._forward_decode_step(out, batch_cache, use_cache)
+                    batch_cache = next_cache if isinstance(next_cache, StaticKVCache) else None
+
+                raw_last = cur_logits[:, -1, :]
+                if can_vectorize:
+                    adj_batch = self._adjust_next_logits(
+                        raw_last,
+                        seq=out,
+                        prompt_len=prompt_len,
+                        repetition_penalty=v_rep,
+                        no_repeat_ngram_size=v_ngram,
+                        penalize_prompt=v_pen_p,
+                        block_prompt_ngrams=v_blk_p,
+                    )
+                    idx_next, _ = self._sample_next_token(
+                        adj_batch, vec_temps, v_topk, v_topp, v_minp
+                    )
+                    if eos_token_id is not None and finished.any():
+                        idx_next = torch.where(
+                            finished.unsqueeze(-1),
+                            torch.full_like(idx_next, eos_token_id),
+                            idx_next,
+                        )
+                else:
+                    row_next: list[torch.Tensor] = []
+                    for b, ccfg in enumerate(candidate_configs):
+                        if eos_token_id is not None and bool(finished[b].item()):
+                            row_next.append(
+                                torch.full((1, 1), eos_token_id, dtype=torch.long, device=out.device)
+                            )
+                            continue
+                        adj_b = self._adjust_next_logits(
+                            raw_last[b : b + 1],
+                            seq=out[b : b + 1],
+                            prompt_len=prompt_len,
+                            repetition_penalty=float(ccfg.get("repetition_penalty", 1.0)),
+                            no_repeat_ngram_size=int(ccfg.get("no_repeat_ngram_size", 0)),
+                            penalize_prompt=bool(ccfg.get("penalize_prompt", True)),
+                            block_prompt_ngrams=bool(ccfg.get("block_prompt_ngrams", False)),
+                        )
+                        tok_b, _ = self._sample_next_token(
+                            adj_b,
+                            float(ccfg.get("temperature", 1.0)),
+                            ccfg.get("top_k"),
+                            ccfg.get("top_p"),
+                            ccfg.get("min_p"),
+                        )
+                        row_next.append(tok_b)
+                    idx_next = torch.cat(row_next, dim=0)
+
+                out = torch.cat((out, idx_next), dim=1)
+
+                if eos_token_id is not None:
+                    finished = finished | (idx_next.squeeze(-1) == eos_token_id)
+                    if finished.all():
+                        break
+        finally:
+            self.train(was_training)
+
+        return out
 
 
 _STANDARD_HEADS_BY_EMBD = {

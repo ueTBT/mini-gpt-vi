@@ -1,0 +1,19 @@
+{
+  "mode": "int8_weight_only",
+  "torchao_version": "0.18.0",
+  "fp32_safetensors_max_abs_diff": 0.0,
+  "fp32_safetensors_parity_ok": true,
+  "fp32_file_mb": 80.41,
+  "int8_dir_mb": 40.08,
+  "fp32_tok_s": 180.34,
+  "int8_tok_s": 114.94,
+  "rss_after_fp32_mb": 311.44,
+  "rss_with_int8_process_mb": 583.02,
+  "int8_vs_fp32_logits_max_diff": 0.139975,
+  "int8_reload_max_diff": 0.0,
+  "perplexity": {
+    "status": "chưa chạy (thiếu data/bin/test.bin)",
+    "test_bin": "data\\bin\\test.bin",
+    "command_hint": "python scripts/quantize_int8.py --checkpoint checkpoints\\export_sft --output-dir checkpoints\\export_sft_int8 --mode int8_weight_only --test-bin <path_to_test.bin>"
+  }
+}

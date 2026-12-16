@@ -240,6 +240,8 @@ class ServingConfig:
     max_prompt_chars: int = 4096
     max_prompt_tokens: int = 1024
     auto_tune_enabled: bool = True
+    compile_decode: bool = False
+    quantization: str = "none"
     tokenizer_path: str = ""
     hf_repo_id: str = "bach11/mini-gpt-vi"
     tokenizer_hf_filename: str = "tokenizer.json"
@@ -303,6 +305,17 @@ class ServingConfig:
             if auto_tune_env is not None
             else bool(raw.get("auto_tune_enabled", True))
         )
+        compile_env = os.environ.get("MINIGPT_COMPILE_DECODE")
+        compile_decode = (
+            compile_env.strip().lower() not in _ENV_FALSE
+            if compile_env is not None
+            else bool(raw.get("compile_decode", False))
+        )
+        quantization = (
+            os.environ.get("MINIGPT_QUANTIZATION", str(raw.get("quantization", "none")))
+            .strip()
+            .lower()
+        )
 
         cors_env = os.environ.get("MINIGPT_CORS_ORIGINS")
         cors_origins = (
@@ -323,6 +336,8 @@ class ServingConfig:
             max_prompt_chars=max(16, max_prompt_chars),
             max_prompt_tokens=max(16, max_prompt_tokens),
             auto_tune_enabled=auto_tune_enabled,
+            compile_decode=compile_decode,
+            quantization=quantization,
             tokenizer_path=str(raw.get("tokenizer_path", "")),
             hf_repo_id=os.environ.get(
                 "MINIGPT_HF_REPO", str(raw.get("hf_repo_id", "bach11/mini-gpt-vi"))
@@ -468,6 +483,8 @@ class InferenceEngine:
         max_prompt_chars: int = 4096,
         max_prompt_tokens: int = 1024,
         auto_tune_enabled: bool = True,
+        compile_decode: bool = False,
+        quantization: str = "none",
     ) -> None:
         """Khởi tạo Engine với tập mô hình, hàng đợi giới hạn và ThreadPoolExecutor riêng."""
         if not models:
@@ -484,6 +501,8 @@ class InferenceEngine:
         self.max_prompt_chars = max(16, int(max_prompt_chars))
         self.max_prompt_tokens = max(16, int(max_prompt_tokens))
         self.auto_tune_enabled = bool(auto_tune_enabled)
+        self.compile_decode = bool(compile_decode)
+        self.quantization = str(quantization or "none")
 
         self._gate = BoundedConcurrencyGate(
             max_concurrency=self._max_concurrency,
@@ -549,16 +568,25 @@ class InferenceEngine:
         max_prompt_chars: int = 4096,
         max_prompt_tokens: int = 1024,
         auto_tune_enabled: bool = True,
+        compile_decode: bool = False,
+        quantization: str = "none",
     ) -> InferenceEngine:
         """Tạo ``InferenceEngine`` trực tiếp từ các đối tượng ``GPT`` trong RAM (dùng cho test)."""
         loaded: dict[str, _LoadedModel] = {}
         mode_map = modes or {}
         for model_id, gpt_model in models.items():
             gpt_model.eval()
+            gpt_model = gpt_model.to(device)
+            if quantization not in ("", "none"):
+                from serving.quantization import quantize_gpt_int8
+
+                gpt_model = quantize_gpt_int8(gpt_model, mode=quantization, inplace=True)
+            if compile_decode:
+                gpt_model.configure_compile_decode(True)
             cfg = gpt_model.config
             default_mode = "completion" if "pretrain" in model_id else "chat"
             loaded[model_id] = _LoadedModel(
-                model=gpt_model.to(device),
+                model=gpt_model,
                 meta={
                     "id": model_id,
                     "mode": mode_map.get(model_id, default_mode),
@@ -584,6 +612,8 @@ class InferenceEngine:
             max_prompt_chars=max_prompt_chars,
             max_prompt_tokens=max_prompt_tokens,
             auto_tune_enabled=auto_tune_enabled,
+            compile_decode=compile_decode,
+            quantization=quantization,
         )
 
     @classmethod
@@ -615,6 +645,14 @@ class InferenceEngine:
                 allow_unsafe_pickle=resolved_cfg.allow_legacy_pt,
             )
             model.eval()
+            if resolved_cfg.quantization not in ("", "none"):
+                from serving.quantization import quantize_gpt_int8
+
+                model = quantize_gpt_int8(
+                    model, mode=resolved_cfg.quantization, inplace=True
+                )
+            if resolved_cfg.compile_decode:
+                model.configure_compile_decode(True)
             mcfg = model.config
             loaded[entry.id] = _LoadedModel(
                 model=model,
@@ -644,6 +682,8 @@ class InferenceEngine:
             max_prompt_chars=resolved_cfg.max_prompt_chars,
             max_prompt_tokens=resolved_cfg.max_prompt_tokens,
             auto_tune_enabled=resolved_cfg.auto_tune_enabled,
+            compile_decode=resolved_cfg.compile_decode,
+            quantization=resolved_cfg.quantization,
         )
 
     def validate_output_tokens(self, max_tokens: int) -> int:
@@ -801,20 +841,32 @@ class InferenceEngine:
                             }
                 else:
                     n_cand = max(2, min(4, int(best_of)))
-                    batch_out = model.generate(
-                        idx=idx.expand(n_cand, -1),
+                    base_temp = float(temperature)
+                    temp_multipliers = (0.85, 1.0, 1.15, 1.0)
+                    rep_multipliers = (1.0, 1.0, 1.0, 1.04)
+                    candidate_configs = [
+                        {
+                            "temperature": round(
+                                max(0.15, min(1.5, base_temp * temp_multipliers[b])), 3
+                            ),
+                            "top_k": top_k,
+                            "top_p": top_p,
+                            "min_p": min_p,
+                            "repetition_penalty": min(
+                                2.0, float(repetition_penalty) * rep_multipliers[b]
+                            ),
+                            "no_repeat_ngram_size": no_repeat_ngram_size,
+                            "penalize_prompt": penalize_prompt,
+                            "block_prompt_ngrams": block_prompt_ngrams,
+                        }
+                        for b in range(n_cand)
+                    ]
+                    batch_out = model.generate_best_of_parallel(
+                        idx=idx,
                         max_new_tokens=max_new_tokens,
-                        temperature=temperature,
-                        top_k=top_k,
-                        top_p=top_p,
+                        candidate_configs=candidate_configs,
                         eos_token_id=self._eos_token_id,
                         use_cache=use_cache,
-                        repetition_penalty=repetition_penalty,
-                        min_p=min_p,
-                        no_repeat_ngram_size=no_repeat_ngram_size,
-                        penalize_prompt=penalize_prompt,
-                        block_prompt_ngrams=block_prompt_ngrams,
-                        return_step_stats=False,
                         stop_event=stop_event,
                     )
                     if stop_event is not None and stop_event.is_set():
