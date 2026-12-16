@@ -33,4 +33,5 @@ jobs:
       - name: Validate Compose & Web JS syntax
         run: |
           node --check web/app.js
+          node --check web/dashboard.js
           docker compose config --quiet

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mini-GPT Tiếng Việt — Trung tâm Kiểm tra Dự án</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css?v=2.3" />
+  <style>
+    html, body { height: auto; min-height: 100%; overflow-y: auto; }
+    .dash-topbar {
+      position: sticky; top: 0; z-index: 20;
+      background: var(--bg-surface); border-bottom: 1px solid var(--border);
+      padding: 12px 24px; display: flex; flex-wrap: wrap;
+      align-items: center; justify-content: space-between; gap: 12px;
+    }
+    .dash-nav { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .dash-nav a { text-decoration: none; display: inline-flex; align-items: center; }
+    .dash-container { max-width: 1180px; margin: 0 auto; padding: 24px 20px 48px; display: flex; flex-direction: column; gap: 22px; }
+    .dash-section { background: var(--bg-surface); border: 1px solid var(--border); border-radius: var(--radius-lg); padding: 18px 20px; }
+    .dash-section h2 { margin: 0 0 6px; font-size: 16px; }
+    .dash-sub { margin: 0 0 14px; font-size: 13px; color: var(--ink-secondary); }
+    .service-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+    .service-card {
+      border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 14px;
+      background: var(--bg-canvas); display: flex; flex-direction: column; gap: 6px;
+    }
+    .service-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .service-name { font-weight: 700; font-size: 13.5px; font-family: var(--font-mono); }
+    .pill { font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+    .pill-ok { background: #dcfce7; color: #166534; }
+    .pill-warn { background: var(--amber-soft); color: var(--amber); }
+    .pill-err { background: var(--danger-soft); color: var(--danger); }
+    .service-desc { margin: 0; font-size: 12.5px; color: var(--ink-secondary); line-height: 1.45; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+    .kpi-card { border: 1px solid var(--border); border-radius: var(--radius-md); padding: 12px 14px; background: #f8fafc; }
+    .kpi-label { font-size: 12px; color: var(--ink-muted); margin-bottom: 4px; }
+    .kpi-value { font-size: 18px; font-weight: 700; font-family: var(--font-mono); color: var(--ink-primary); }
+    .kpi-detail { font-size: 12px; color: var(--ink-secondary); margin-top: 4px; }
+    .table-wrap { overflow-x: auto; margin-top: 10px; }
+    .data-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .data-table th, .data-table td { padding: 8px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+    .data-table th { background: var(--bg-subtle); font-weight: 600; color: var(--ink-primary); white-space: nowrap; }
+    .data-table td.num, .data-table th.num { text-align: right; font-family: var(--font-mono); font-size: 12.5px; }
+    .data-table tr.highlight-row td { background: #f0fdfa; font-weight: 600; }
+    .fit-banner {
+      margin: 10px 0 6px; padding: 10px 12px; border-radius: var(--radius-sm);
+      background: #f0fdfa; border: 1px solid #99f6e4; font-size: 13px; color: var(--accent-hover);
+      font-family: var(--font-mono);
+    }
+    .notice-box {
+      padding: 12px 14px; border-radius: var(--radius-md);
+      background: var(--amber-soft); border: 1px solid #fcd34d; color: #92400e; font-size: 13px;
+    }
+    .tables-split { display: grid; grid-template-columns: 1fr; gap: 18px; }
+  </style>
+</head>
+<body>
+  <header class="dash-topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true">MG</span>
+      <div>
+        <div class="brand-title">Mini-GPT Tiếng Việt — Trung tâm Kiểm tra Dự án</div>
+        <div class="brand-sub" id="dash-subtitle">Đang đồng bộ trạng thái 5 microservices...</div>
+      </div>
+    </div>
+    <nav class="dash-nav" aria-label="Điều hướng nhanh">
+      <a class="btn btn-ghost" href="./index.html">Web Chat Tiếng Việt</a>
+      <a class="btn btn-ghost" href="/docs" target="_blank" rel="noopener noreferrer">Swagger API (/docs)</a>
+      <a class="btn btn-ghost" id="dash-lab-link" href="http://localhost:7860" target="_blank" rel="noopener noreferrer">Phòng thí nghiệm Gradio (:7860)</a>
+      <button type="button" class="btn btn-primary" id="refresh-dash-btn">Làm mới</button>
+    </nav>
+  </header>
+
+  <main class="dash-container">
+    <section class="dash-section">
+      <h2>1. Trạng thái 5 Microservices Docker Compose</h2>
+      <p class="dash-sub">Toàn bộ hệ thống khởi chạy bằng một lệnh <code>docker compose up -d --build --wait</code> (tự tải HF Hub, chuyển safetensors, chạy verify và mở 3 giao diện).</p>
+      <div class="service-grid" id="service-grid"></div>
+    </section>
+
+    <section class="dash-section">
+      <h2>2. Kết quả Kiểm định Tự động (Service <code>verify</code>)</h2>
+      <p class="dash-sub" id="verify-meta-line">Đang đọc báo cáo kiểm định từ <code>/verify/verify_summary.json</code>...</p>
+      <div class="notice-box" id="verify-missing-box" hidden></div>
+      <div class="kpi-grid" id="verify-kpi-grid"></div>
+    </section>
+
+    <section class="dash-section" id="experiments-section" hidden>
+      <h2>3. Tổng hợp Số liệu Thực nghiệm Chính (Đối chiếu từ <code>results/</code>)</h2>
+      <p class="dash-sub">Các bảng số liệu dưới đây được dịch vụ <code>verify</code> trích xuất trực tiếp từ các tệp JSON/CSV đóng băng trong kho mã nguồn.</p>
+
+      <div class="tables-split">
+        <div>
+          <span class="field-label">3.1. Đối chứng Baselines (3-gram Kneser-Ney, LSTM 2 tầng) vs Mini-GPT 20M / 27M</span>
+          <div class="table-wrap">
+            <table class="data-table" id="table-baselines">
+              <thead>
+                <tr>
+                  <th>Mô hình</th>
+                  <th class="num">Tham số</th>
+                  <th class="num">Test Loss</th>
+                  <th class="num">Test PPL ↓</th>
+                  <th class="num">Test BPC ↓</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <span class="field-label">3.2. Định luật Mở rộng (Scaling Law 8 mốc 1.3M → 46M, 1 epoch = 220.20M tokens)</span>
+          <div class="fit-banner" id="scaling-fit-banner" hidden></div>
+          <div class="table-wrap">
+            <table class="data-table" id="table-scaling">
+              <thead>
+                <tr>
+                  <th>Cấu hình</th>
+                  <th class="num">Tổng tham số</th>
+                  <th class="num">Backbone</th>
+                  <th class="num">Val Loss</th>
+                  <th class="num">Test Loss</th>
+                  <th class="num">Test PPL ↓</th>
+                  <th class="num">Test BPC ↓</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <span class="field-label">3.3. Micro-Ablation Kiến trúc Đa Seed (GPT-3M, 3 Seeds 42 / 100 / 2024 × 1,500 steps)</span>
+          <div class="table-wrap">
+            <table class="data-table" id="table-ablation">
+              <thead>
+                <tr>
+                  <th>Biến thể</th>
+                  <th>Seeds</th>
+                  <th class="num">Test Loss (mean ± std)</th>
+                  <th class="num">Test PPL (mean ± std)</th>
+                  <th class="num">Test BPC (mean)</th>
+                  <th class="num">Δ Loss vs Baseline</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="./dashboard.js?v=2.3"></script>
+</body>
+</html>

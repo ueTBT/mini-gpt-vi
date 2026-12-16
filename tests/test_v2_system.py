@@ -15,6 +15,11 @@ from tokenizers.trainers import BpeTrainer
 
 from serving.api import create_app
 from serving.autotune import recommend_autotune, score_candidate
+from serving.docker_tasks import (
+    collect_experiment_summary,
+    compute_code_fingerprint,
+    init_models,
+)
 from serving.engine import InferenceEngine
 from serving.export_safetensors import export_checkpoint_to_safetensors
 from serving.streaming import IncrementalUTF8Decoder
@@ -408,9 +413,12 @@ def test_end_to_end_smoke_train_export_stream_and_fastapi_sse(tmp_path: Path) ->
         assert "Mini-GPT Tiếng Việt" in r_web.text
         assert "toggle-history" in r_web.text
         assert "inspect-raw-probs" in r_web.text
-        assert "app.js?v=2.2" in r_web.text
+        assert "app.js?v=2.3" in r_web.text
+        assert "dashboard.html" in r_web.text
         assert client.get("/styles.css").status_code == 200
         assert client.get("/app.js").status_code == 200
+        assert client.get("/dashboard.html").status_code == 200
+        assert client.get("/dashboard.js").status_code == 200
 
         # Non-stream generate
         r_gen = client.post(
@@ -605,3 +613,36 @@ def test_autotune_explanation_profile_and_filler_scoring() -> None:
     clean_score = score_candidate(prompt, clean_answer, stopped_by_eos=True, category="explanation")
     filler_score = score_candidate(prompt, filler_answer, stopped_by_eos=True, category="explanation")
     assert clean_score > filler_score
+
+
+def test_docker_tasks_fingerprint_experiment_summary_and_init_skip(tmp_path: Path) -> None:
+    """Xác minh fingerprint ổn định, tổng hợp bảng results/ và fast-path bỏ qua init-models."""
+    repo_root = Path(__file__).resolve().parents[1]
+    fp1 = compute_code_fingerprint(repo_root)
+    fp2 = compute_code_fingerprint(repo_root)
+    assert len(fp1) == 16
+    assert fp1 == fp2
+
+    summary = collect_experiment_summary(repo_root)
+    assert summary["experiment_log_rows"] == 27
+    assert len(summary["baselines_vs_gpt"]) == 4
+    assert len(summary["scaling_law_8pt"]) == 8
+    assert len(summary["ablation_3seed"]) == 4
+    assert summary["scaling_fit_backbone_k3"]["r2"] > 0.99
+
+    sft_dir = tmp_path / "export_sft"
+    pre_dir = tmp_path / "export_pretrain"
+    sft_dir.mkdir(parents=True)
+    pre_dir.mkdir(parents=True)
+    for target in (
+        sft_dir / "model.safetensors",
+        sft_dir / "config.json",
+        sft_dir / "tokenizer.json",
+        pre_dir / "model.safetensors",
+        pre_dir / "config.json",
+    ):
+        target.write_text("cached", encoding="utf-8")
+    (tmp_path / ".ready.json").write_text(json.dumps({"status": "ready"}), encoding="utf-8")
+
+    res = init_models(repo_id="unused/repo", models_dir=tmp_path, force_export=False)
+    assert res["status"] == "ready"

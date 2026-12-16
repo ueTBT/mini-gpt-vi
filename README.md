@@ -8,6 +8,7 @@ Dự án triển khai hoàn chỉnh quy trình xây dựng một mô hình ngôn
 
 ## Mục lục
 
+0. [Khởi chạy Nhanh bằng 1 Lệnh Docker (Clone & Dùng Ngay)](#0-khởi-chạy-nhanh-bằng-1-lệnh-docker-clone--dùng-ngay)
 1. [Thành viên Nhóm & Phân công Đóng góp](#1-thành-viên-nhóm--phân-công-đóng-góp)
 2. [Kiến trúc Mini-GPT & Ranh giới Tự cài đặt](#2-kiến-trúc-mini-gpt--ranh-giới-tự-cài-đặt)
 3. [Dữ liệu, BPE Tokenizer & Trọng số Checkpoint](#3-dữ-liệu-bpe-tokenizer--trọng-số-checkpoint)
@@ -17,6 +18,62 @@ Dự án triển khai hoàn chỉnh quy trình xây dựng một mô hình ngôn
 7. [Hướng dẫn Chạy & Sử dụng Hệ thống v2 (Docker, FastAPI SSE & Web Chat UI)](#7-hướng-dẫn-chạy--sử-dụng-hệ-thống-v2-docker-fastapi-sse--web-chat-ui)
 8. [Demo Tương tác Gradio 3 Tab (`app.py`)](#8-demo-tương-tác-gradio-3-tab-apppy)
 9. [Tài liệu Đặc tả, Hồ sơ Nộp bài & Khai báo Công cụ AI](#9-tài-liệu-đặc-tả-hồ-sơ-nộp-bài--khai-báo-công-cụ-ai)
+
+---
+
+## 0. Khởi chạy Nhanh bằng 1 Lệnh Docker (Clone & Dùng Ngay)
+
+Dành cho giảng viên chấm bài hoặc người dùng mới muốn kiểm tra trọn bộ mã nguồn, kiểm thử tự động, bảng kết quả thực nghiệm và giao diện sinh văn bản ngay sau khi clone:
+
+**Yêu cầu duy nhất:** Máy đã cài [Docker Desktop](https://www.docker.com/products/docker-desktop/) (hoặc Docker Engine + Compose v2) và có kết nối Internet ở lần chạy đầu tiên để tải bộ trọng số từ [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi).
+
+```bash
+git clone https://github.com/ueTBT/mini-gpt-vi.git
+cd mini-gpt-vi
+docker compose up -d --build --wait
+```
+
+Chỉ với một lệnh trên, **5 microservices** tự động phối hợp khởi tạo, kiểm định và mở sẵn toàn bộ hệ thống:
+
+| Thứ tự | Dịch vụ | Kiểu chạy | Nhiệm vụ & Điều kiện sẵn sàng |
+| :---: | :--- | :--- | :--- |
+| **1** | `model-init` | Khởi tạo (`Exited 0`) | Tải `tokenizer.json` + checkpoint Pre-train/SFT từ Hugging Face Hub vào `hf_cache`, chuyển đổi an toàn sang `model.safetensors` (`<= 1e-6` sai số logits) vào volume `models_data` *(tự bỏ qua ở các lần sau nếu đã cache)*. |
+| **2** | `verify` | Kiểm định (`Exited 0`) | Chạy toàn bộ **`86` unit tests (`pytest -q`)**, `src.eval.metrics`, `4` dry-run Baselines/Eval (C) và tổng hợp bảng thực nghiệm từ `results/` ra `/verify_out/verify_summary.json` *(cache theo SHA-256 mã nguồn)*. |
+| **3** | `api` | Thường trực (`healthy`) | FastAPI OpenAI-compatible SSE Streaming (`:8000`), nạp **thuần `safetensors`** (`MINIGPT_ALLOW_LEGACY_PT=false`), tích hợp Auto-Tune & Best-of-3 *(chờ `model-init`)*. |
+| **4** | `lab` | Thường trực (`healthy`) | Phòng thí nghiệm Gradio 3 Tab (`app.py`, `:7860`) so sánh Trước/Sau SFT, Top-10 Next-Token & Attention Map 48 Heads *(chờ `model-init`, dùng chung `hf_cache`)*. |
+| **5** | `web` | Thường trực (`healthy`) | Nginx Gateway (`:8080`) phục vụ Web Chat Tiếng Việt (`/`), Dashboard Kiểm tra Dự án (`/dashboard.html`), proxy SSE (`/v1/`, `/docs`) *(chờ `api`, `lab` `healthy` và `verify` hoàn tất)*. |
+
+**4 đường dẫn mở ngay trên trình duyệt khi lệnh hoàn tất:**
+- **Giao diện Web Chat Tiếng Việt (`v2.3` + Soi từng token):** `http://localhost:8080`
+- **Trung tâm Kiểm tra Dự án (Trạng thái 5 dịch vụ + Kết quả Pytest & Bảng thực nghiệm):** `http://localhost:8080/dashboard.html`
+- **Tài liệu API tương tác (Swagger UI):** `http://localhost:8080/docs`
+- **Phòng thí nghiệm Gradio 3 Tab (Attention Map & Benchmark):** `http://localhost:7860`
+
+**Lệnh kiểm soát từng dịch vụ dành cho giảng viên / người vận hành:**
+```bash
+# Kiểm tra tổng thể 5 dịch vụ (api/lab/web: healthy; model-init/verify: Exited (0))
+docker compose ps -a
+
+# Xem nhật ký kiểm định 86 tests + bảng audit thực nghiệm của service verify
+docker compose logs verify
+docker compose logs model-init
+
+# Ép service verify chạy lại toàn bộ pytest & dry-run (bỏ qua cache fingerprint)
+docker compose run --rm -e FORCE_VERIFY=true verify
+
+# Theo dõi log hoặc khởi động lại riêng service api
+docker compose logs -f api
+docker compose restart api
+
+# Đổi cổng nhanh nếu máy đã bận 8000 / 8080 / 7860 (sửa trong .env hoặc biến môi trường)
+cp .env.example .env
+# PowerShell Windows: $env:API_PORT=8001; $env:WEB_PORT=8081; $env:LAB_PORT=7860; docker compose up -d --wait
+# Linux/macOS/Bash:   API_PORT=8001 WEB_PORT=8081 LAB_PORT=7860 docker compose up -d --wait
+
+# Tùy chọn chạy API trên NVIDIA GPU & dừng hệ thống an toàn (giữ lại cache trọng số)
+docker compose -f compose.yaml -f compose.gpu.yaml up -d --build --wait
+docker compose down    # Tránh dùng `docker compose down -v` nếu muốn giữ lại hf_cache/models_data
+```
 
 ---
 
@@ -213,8 +270,9 @@ Kết quả chấm mù 3 người chấm độc lập *(là 3 thành viên trong
 ```text
 mini-gpt-vi/
 ├── app.py                              # Ứng dụng Demo Gradio 3 Tab (Pre-train vs SFT, Top-N, Attention Map)
-├── compose.yaml                        # Docker Compose chạy trọn bộ 3 dịch vụ (api + web + lab)
+├── compose.yaml                        # Docker Compose thống nhất 5 dịch vụ (model-init, verify, api, lab, web)
 ├── compose.gpu.yaml                    # Tùy chọn cấu hình NVIDIA GPU cho dịch vụ api
+├── .env.example                        # Mẫu biến môi trường đổi cổng WEB_PORT / API_PORT / LAB_PORT
 ├── .dockerignore                       # Loại trừ dữ liệu/checkpoint nặng khi build Docker image
 ├── reproduce_results.sh                # Kịch bản tái tạo toàn bộ quy trình A/B/C & phục vụ (LF, +x)
 ├── pyproject.toml                      # Khai báo package, extras [serving]/[demo]/[dev] và FastAPI entrypoint
@@ -226,21 +284,25 @@ mini-gpt-vi/
 │   ├── gpt_3m_vocab8k.yaml             # Cấu hình Pilot Vocab Ablation V=8,192 (A)
 │   └── serving.yaml                    # Cấu hình InferenceEngine, giới hạn đồng thời & nguồn model/HF Hub
 ├── docker/
-│   ├── Dockerfile.api                  # Multi-stage CPU runtime (non-root) cho FastAPI API
-│   ├── Dockerfile.web                  # Nginx unprivileged phục vụ Web UI + reverse proxy SSE /v1/
+│   ├── Dockerfile.api                  # Multi-stage CPU runtime (non-root) cho FastAPI API & model-init
+│   ├── Dockerfile.verify               # Multi-stage runtime tự động chạy 86 pytest, metrics & tổng hợp results/
+│   ├── Dockerfile.web                  # Nginx unprivileged phục vụ Web UI, Dashboard & proxy SSE /v1/, /docs
 │   ├── Dockerfile.lab                  # Multi-stage runtime (non-root) cho Gradio Lab (app.py)
-│   └── nginx.conf                      # Cấu hình Nginx proxy không buffer cho Server-Sent Events
+│   └── nginx.conf                      # Cấu hình Nginx proxy SSE không buffer & định tuyến /verify/
 ├── serving/
 │   ├── api.py                          # FastAPI server OpenAI-compatible (/v1/chat/completions, /v1/generate, /v1/autotune, /health)
 │   ├── autotune.py                     # Phân loại ngữ nghĩa prompt & chấm điểm chọn lọc Best-of-3
+│   ├── docker_tasks.py                 # CLI cho service model-init & verify-project trong Docker Compose
 │   ├── engine.py                       # InferenceEngine (Semaphore, cắt lịch sử trái, Safetensors/HF Hub, Inspect từng bước)
 │   ├── schemas.py                      # Lược đồ Pydantic v2 cho request/response & SSE chunk
 │   ├── streaming.py                    # IncrementalUTF8Decoder chống vỡ dấu tiếng Việt khi stream từng token
 │   └── export_safetensors.py           # CLI chuyển đổi .pt -> model.safetensors + đối chiếu logits <= 1e-6
 ├── web/
 │   ├── index.html                      # Giao diện Web Chat Tiếng Việt + ngăn Soi token tiếp theo
+│   ├── dashboard.html                  # Trung tâm Kiểm tra Dự án (5 dịch vụ, pytest & bảng số liệu thực nghiệm)
 │   ├── styles.css                      # Bố cục responsive & accessibility (tương phản cao, không phụ thuộc framework)
-│   └── app.js                          # Xử lý SSE ReadableStream, preset tham số & hủy luồng AbortController
+│   ├── app.js                          # Xử lý SSE ReadableStream, preset tham số & hủy luồng AbortController
+│   └── dashboard.js                    # Tải và hiển thị trực tiếp /health, /v1/models & /verify/verify_summary.json
 ├── docs/
 │   ├── 02_data_spec.md                 # Đặc tả dữ liệu, kiểm toán rò rỉ, BPE & SFT (A)
 │   ├── 04_training_spec.md             # Đặc tả kiến trúc, Pre-train, Scaling, Sampling & Demo (B)
@@ -265,7 +327,7 @@ mini-gpt-vi/
 │   ├── train/                          # train_lm.py (B), sample_grid.py (B), train_lstm.py (C), sft.py, sft_data.py, sft_eval.py & ablation_bpc.py (A)
 │   ├── eval/                           # metrics.py, eval_ngram.py, generate_eval.py, eval_prompts.json (50 câu)
 │   └── analysis/                       # plot_results.py, human_eval.py (C)
-└── tests/                              # 85 kiểm thử đơn vị & tích hợp (CPU)
+└── tests/                              # 86 kiểm thử đơn vị & tích hợp (CPU)
     ├── test_data_pipeline.py           # Làm sạch NFC, MinHash LSH, chia 90/5/5 không rò rỉ
     ├── test_tokenizer.py               # 4 special tokens, round-trip 100 câu, uint16 .bin
     ├── test_sft_masking.py             # Mặt nạ -100 SFT & khói CPU
@@ -292,7 +354,7 @@ pip install -r requirements.txt
 
 ### 6.2. Kiểm chứng nhanh trên mọi máy sạch (`verify`)
 
-Chạy một lệnh duy nhất để kiểm tra toàn bộ **85 unit tests**, self-test `metrics.py`, 4 luồng `--dry_run` của baselines/eval, tái tạo toàn bộ biểu đồ từ [results/](results/) vào thư mục tạm hệ thống (không làm bẩn repo) và đối chiếu đầy đủ bảng số liệu tổng hợp (gồm cả Scaling 8 mốc, Ablation đa seed và GPT-27M × 2 epochs):
+Chạy một lệnh duy nhất để kiểm tra toàn bộ **86 unit tests**, self-test `metrics.py`, 4 luồng `--dry_run` của baselines/eval, tái tạo toàn bộ biểu đồ từ [results/](results/) vào thư mục tạm hệ thống (không làm bẩn repo) và đối chiếu đầy đủ bảng số liệu tổng hợp (gồm cả Scaling 8 mốc, Ablation đa seed và GPT-27M × 2 epochs):
 
 ```bash
 bash reproduce_results.sh
@@ -341,45 +403,13 @@ bash reproduce_results.sh --mode eval --hf-repo bach11/mini-gpt-vi
 
 ## 7. Hướng dẫn Chạy & Sử dụng Hệ thống v2 (Docker, FastAPI SSE & Web Chat UI)
 
-Hệ thống v2 đóng gói trọn vẹn hai mô hình thật (**Mini-GPT 20M Pre-train** và **Mini-GPT 20M SFT**) thành dịch vụ API chuẩn OpenAI hỗ trợ trả từng chữ (**Server-Sent Events**), đi kèm bộ **Auto-Tune theo ngữ nghĩa prompt + Best-of-3**, giao diện **Web Chat Tiếng Việt (`v2.2`)**, **Phòng thí nghiệm Gradio 3 Tab** và **Docker Compose**.
+Hệ thống v2 đóng gói trọn vẹn hai mô hình thật (**Mini-GPT 20M Pre-train** và **Mini-GPT 20M SFT**) thành hệ thống 5 dịch vụ Docker (xem lệnh clone & khởi chạy ngay tại [Mục 0](#0-khởi-chạy-nhanh-bằng-1-lệnh-docker-clone--dùng-ngay)), hoặc chạy trực tiếp bằng Python trên máy cục bộ.
 
-### 7.1. Chạy nhanh bằng Docker Compose (Khuyên dùng)
+### 7.1. Kiến trúc Giao tiếp 5 Dịch vụ trong Docker (`compose.yaml`)
 
-**Yêu cầu:** Máy đã cài Docker Desktop (hoặc Docker Engine + Compose v2) và có kết nối Internet ở lần chạy đầu để container tự tải `tokenizer.json` và trọng số từ [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi) vào volume `hf_cache`.
-
-```bash
-# Build 3 dịch vụ (api, web, lab) và khởi chạy ngầm ở trạng thái sẵn sàng
-docker compose up -d --build --wait
-
-# Kiểm tra trạng thái container (api, web và lab đều ở trạng thái healthy)
-docker compose ps
-```
-
-**Địa chỉ truy cập mặc định sau khi 3 container lên `healthy`:**
-- **Giao diện Web Chat Tiếng Việt (Nginx):** `http://localhost:8080`
-- **Phòng thí nghiệm Gradio 3 Tab (Attention & Benchmark):** `http://localhost:7860`
-- **Swagger UI / Tài liệu API tương tác:** `http://localhost:8000/docs`
-- **Kiểm tra sức khỏe dịch vụ:** `http://localhost:8000/health` (hoặc `http://localhost:8080/health`)
-
-**Tùy chọn mở rộng khi dùng Docker:**
-- **Chạy API với NVIDIA GPU (cần NVIDIA Container Toolkit):**
-  ```bash
-  docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
-  ```
-- **Đổi cổng nếu máy đã bận `8000` / `8080` / `7860`:**
-  ```powershell
-  # Windows PowerShell
-  $env:API_PORT=8001; $env:WEB_PORT=8081; $env:LAB_PORT=7860; docker compose up -d --wait
-  ```
-  ```bash
-  # Linux / macOS / Git Bash
-  API_PORT=8001 WEB_PORT=8081 LAB_PORT=7860 docker compose up -d --wait
-  ```
-- **Dừng hệ thống (giữ lại volume `hf_cache` để lần sau không phải tải lại mô hình):**
-  ```bash
-  docker compose down
-  ```
-  *(Tránh dùng `docker compose down -v` nếu không muốn xóa bộ đệm trọng số đã tải về.)*
+- **Volume dùng chung `hf_cache` & `models_data`:** Service `model-init` tải một lần các tệp từ `bach11/mini-gpt-vi`, xuất sang `model.safetensors` vào `models_data`, giúp `api` khởi chạy với `MINIGPT_ALLOW_LEGACY_PT=false` (không giải nén pickle khi phục vụ) và `lab` đọc chung bộ đệm `hf_cache`.
+- **Volume kiểm định `verify_data`:** Service `verify` chạy toàn bộ `pytest -q`, `metrics.py`, `4` dry-run Baselines C và trích xuất bảng số liệu từ `results/` ra `/verify_out/verify_summary.json`, được `web` mount read-only tại `/usr/share/nginx/verify/`.
+- **Cổng giao tiếp thống nhất (`Nginx Gateway :8080`):** Cổng `8080` phục vụ cả Web Chat (`/`), Dashboard Kiểm tra Dự án (`/dashboard.html`), dữ liệu kiểm định (`/verify/verify_summary.json`), Swagger UI (`/docs`) và SSE API (`/v1/`).
 
 ### 7.2. Chạy trực tiếp bằng Python trên máy (Không cần Docker)
 
@@ -403,7 +433,7 @@ docker compose ps
    ```
    Mở trình duyệt tại **`http://127.0.0.1:8000`** để dùng Web Chat hoặc **`http://127.0.0.1:8000/docs`** để thử API. Khi chưa có `checkpoints/export_*`, hệ thống tự động tải và đệm từ `bach11/mini-gpt-vi`.
 
-### 7.3. Hướng dẫn sử dụng Giao diện Web Chat (`web/`)
+### 7.3. Hướng dẫn sử dụng Giao diện Web Chat (`web/`) & Trang Kiểm tra Dự án (`dashboard.html`)
 
 1. **Chọn chế độ suy luận (thanh bên trái):**
    - **Hỏi đáp SFT (`mini-gpt-vi-sft`):** Tự động bọc khuôn `<|user|>...<|assistant|>`. Tùy chọn **Nhớ lịch sử hội thoại nhiều lượt** mặc định **TẮT** (do mô hình 20M được SFT 1-lượt trên `vi-alpaca`, tắt giúp mỗi câu hỏi xử lý độc lập và tránh lỗi chép lại câu trả lời cũ; khi bật, hệ thống tự cắt trái nếu vượt `block_size=256`). Hỗ trợ **Chỉ dẫn hệ thống**.
@@ -414,6 +444,7 @@ docker compose ps
    - Hoặc chuyển sang 3 preset thủ công (**Cân bằng**, **Chính xác**, **Sáng tạo**) và thanh trượt `Nhiệt độ`, `Ngưỡng Min-p`, `Top-k`, `Top-p`, `Phạt lặp`, `Chặn lặp N-gram`, `Độ dài tối đa`.
 3. **Thao tác nhanh khi chat:** Nhấn `Enter` để gửi, `Shift + Enter` để xuống dòng, `Esc` hoặc nút **Dừng tạo** để ngắt sinh chữ tức thì. Dưới mỗi câu trả lời hiển thị số token, tốc độ `tok/s`, nhãn Auto-Tune, nút **Sao chép** và nút **Soi tiếp**.
 4. **Ngăn trượt "Soi & Ghép từng token tiếp theo":** Bấm **Soi token tiếp theo** ở góc trên bên phải để xem **Top-10 token ứng viên** (`POST /v1/inspect/next-tokens`). Ngăn này mặc định bật **Xem phân phối xác suất gốc (T=1.0, không cắt lọc)** để tránh hiệu ứng `100% / 0%` khi `Min-p` cắt mất ứng viên phụ, tự động nhận diện bật/tắt **Bọc khuôn hỏi đáp SFT** theo prompt nhập vào, đồng thời cho phép bấm trực tiếp vào bất kỳ token nào hoặc dùng **`Nối Top-1 & soi tiếp`**, **`Ghép nhanh 5 từ`**, **`Lùi 1 bước`**, **`Đặt lại`**.
+5. **Trung tâm Kiểm tra Dự án (`http://localhost:8080/dashboard.html`):** Bấm nút **Kiểm tra Dự án** trên thanh tiêu đề để xem trực tiếp sức khỏe 5 microservices Docker, số bài `pytest` đã vượt qua từ service `verify`, 4 dry-run Baselines C và các bảng số liệu đối chứng (`3-gram`, `LSTM`, `Mini-GPT 20M/27M`, `Scaling Law 8 mốc`, `Micro-Ablation 3 seed`).
 
 ### 7.4. Hướng dẫn gọi API FastAPI (Chuẩn OpenAI & SSE Streaming)
 

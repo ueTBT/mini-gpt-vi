@@ -8,10 +8,8 @@ __pycache__
 data/
 checkpoints/
 outputs/
-results/
 notebooks/
 report/
-tests/
 *.bin
 *.pt
 *.pth

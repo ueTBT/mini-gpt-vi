@@ -356,6 +356,13 @@ textarea {
   color: var(--amber);
 }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .chat-scroll {
   flex: 1;
   overflow-y: auto;
