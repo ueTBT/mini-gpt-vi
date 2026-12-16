@@ -1,0 +1,160 @@
+{
+  "pretrain_20m": {
+    "run_id": "pretrain_20m",
+    "checkpoint": "/kaggle/working/checkpoints/hf_public/gpt_20m_ckpt_best.pt",
+    "eval_split": "test",
+    "config": {
+      "vocab_size": 16384,
+      "block_size": 256,
+      "n_layer": 8,
+      "n_head": 6,
+      "n_embd": 384,
+      "dropout": 0.1,
+      "bias": false,
+      "norm_style": "pre",
+      "tie_weights": true,
+      "scale_residual_init": true
+    },
+    "n_params": 20552064,
+    "n_params_non_wpe": 20453760,
+    "n_params_backbone": 14162304,
+    "loss": 3.1789393694717045,
+    "loss_ci95": [
+      3.1736660872814126,
+      3.1845020360997367
+    ],
+    "ppl": 24.02126235190299,
+    "ppl_ci95": [
+      23.894924856347753,
+      24.155256964512077
+    ],
+    "bpc": 1.2393380917789465,
+    "bpc_ci95": [
+      1.2372822553103777,
+      1.2415067473721273
+    ],
+    "top1_acc": 0.4037458315146805,
+    "top1_acc_ci95": [
+      0.40290392764134925,
+      0.40459221201854495
+    ],
+    "top5_acc": 0.6058228882779398,
+    "top5_acc_ci95": [
+      0.6050513442283945,
+      0.6065616383577831
+    ],
+    "total_tokens": 12023552,
+    "num_blocks": 46967,
+    "total_chars": 44493828,
+    "char_note": "Đã dùng splits.test.num_nfc_chars từ meta.json.",
+    "bootstrap_resamples": 2000,
+    "eval_time_sec": 99.17,
+    "data_mode": "ram",
+    "hardware": "Tesla T4 x1",
+    "git_commit": "2603897",
+    "data_fingerprint": {
+      "train.bin": {
+        "size_bytes": 440377026,
+        "sha256_head_64k": "bef29c0c1daacc67f2c446f15e33b66acf79d6828fd70d2575543c4d8ec9f3e2",
+        "num_tokens": 220188513
+      },
+      "val.bin": {
+        "size_bytes": 24489776,
+        "sha256_head_64k": "d2e581172999a9f091305fa9c50eb7d5363a6ca311a8c65c0bf04191e09b05d6",
+        "num_tokens": 12244888
+      },
+      "test.bin": {
+        "size_bytes": 24047560,
+        "sha256_head_64k": "28c1095d17ad4ac3f60c56629cf357d8a3896304a5738fa6f6b3e13d355bc28c",
+        "num_tokens": 12023780
+      },
+      "tokenizer.json": {
+        "size_bytes": 657640,
+        "sha256_head_64k": "bd9e76d229a30615c3a21f101ea9c817353628c8b7604b245f9bfd913187492b"
+      },
+      "meta.json": {
+        "size_bytes": 6857773,
+        "sha256_head_64k": "bd38149f1de0aaacc9376060d6fc3eb6ef3c7f7d6b9d4f3e9cebb06b5717c3a7"
+      }
+    }
+  },
+  "sft_20m": {
+    "run_id": "sft_20m",
+    "checkpoint": "/kaggle/working/checkpoints/hf_public/ckpt_sft_best.pt",
+    "eval_split": "test",
+    "config": {
+      "vocab_size": 16384,
+      "block_size": 256,
+      "n_layer": 8,
+      "n_head": 6,
+      "n_embd": 384,
+      "dropout": 0.1,
+      "bias": false,
+      "norm_style": "pre",
+      "tie_weights": true,
+      "scale_residual_init": true
+    },
+    "n_params": 20552064,
+    "n_params_non_wpe": 20453760,
+    "n_params_backbone": 14162304,
+    "loss": 4.0809277013108165,
+    "loss_ci95": [
+      4.074985565428882,
+      4.087210497338586
+    ],
+    "ppl": 59.200364638837684,
+    "ppl_ci95": [
+      58.84963111303095,
+      59.5734793290346
+    ],
+    "bpc": 1.5909863518003808,
+    "bpc_ci95": [
+      1.5886697567071464,
+      1.5934357563139956
+    ],
+    "top1_acc": 0.3284541040783955,
+    "top1_acc_ci95": [
+      0.32770005901750165,
+      0.32920266407131604
+    ],
+    "top5_acc": 0.5286970106670641,
+    "top5_acc_ci95": [
+      0.5279089573530351,
+      0.5294388941803554
+    ],
+    "total_tokens": 12023552,
+    "num_blocks": 46967,
+    "total_chars": 44493828,
+    "char_note": "Đã dùng splits.test.num_nfc_chars từ meta.json.",
+    "bootstrap_resamples": 2000,
+    "eval_time_sec": 102.75,
+    "data_mode": "ram",
+    "hardware": "Tesla T4 x1",
+    "git_commit": "2603897",
+    "data_fingerprint": {
+      "train.bin": {
+        "size_bytes": 440377026,
+        "sha256_head_64k": "bef29c0c1daacc67f2c446f15e33b66acf79d6828fd70d2575543c4d8ec9f3e2",
+        "num_tokens": 220188513
+      },
+      "val.bin": {
+        "size_bytes": 24489776,
+        "sha256_head_64k": "d2e581172999a9f091305fa9c50eb7d5363a6ca311a8c65c0bf04191e09b05d6",
+        "num_tokens": 12244888
+      },
+      "test.bin": {
+        "size_bytes": 24047560,
+        "sha256_head_64k": "28c1095d17ad4ac3f60c56629cf357d8a3896304a5738fa6f6b3e13d355bc28c",
+        "num_tokens": 12023780
+      },
+      "tokenizer.json": {
+        "size_bytes": 657640,
+        "sha256_head_64k": "bd9e76d229a30615c3a21f101ea9c817353628c8b7604b245f9bfd913187492b"
+      },
+      "meta.json": {
+        "size_bytes": 6857773,
+        "sha256_head_64k": "bd38149f1de0aaacc9376060d6fc3eb6ef3c7f7d6b9d4f3e9cebb06b5717c3a7"
+      }
+    }
+  }
+}
