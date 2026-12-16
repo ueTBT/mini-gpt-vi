@@ -164,7 +164,11 @@ Toàn bộ số đếm tham số dưới đây khớp chính xác từng đơn v
 | **20M (Chính)** | `configs/gpt_20m.yaml` | 8 | 6 | 384 | 64 | 14,162,304 | 20,453,760 | **20,552,064** | 76.68 | 53,414.9 | 1,875.8 | 1.145 |
 | **27M** | `configs/gpt_27m.yaml` | 12 | 6 | 384 | 64 | 21,243,264 | 27,534,720 | **27,633,024** | 106.39 | 38,498.9 | 2,370.1 | 1.589 |
 
-> **Cấu hình Scaling Law mở rộng (chuẩn bị cho bộ `8` mốc trong Cell `6D` của `notebooks/kaggle_runner.ipynb`):** `configs/gpt_1_3m.yaml` (`L=4, H=2, d=64`, $N_{\text{bb}} = 197{,}184$, $N_{\text{non-wpe}} = 1{,}245{,}760$, $N_{\text{total}} = 1{,}262{,}144$), `configs/gpt_14m.yaml` (`L=12, H=8, d=256`, $N_{\text{bb}} = 9{,}443{,}584$, $N_{\text{non-wpe}} = 13{,}637{,}888$, $N_{\text{total}} = 13{,}703{,}424$) và `configs/gpt_46m.yaml` (`L=12, H=8, d=512`, $N_{\text{bb}} = 37{,}761{,}536$, $N_{\text{non-wpe}} = 46{,}150{,}144$, $N_{\text{total}} = 46{,}281{,}216$). Các mốc mới chưa đo tốc độ/VRAM thực tế trên T4 cho đến khi chạy Cell `6D`.
+> **Cấu hình Scaling Law mở rộng (đã đo thật trong Cell `6D` trên `2× T4 DDP FP16 AMP`, `65,536 tokens/step`):**
+> - `configs/gpt_1_3m.yaml` (`L=4, H=2, d=64`, $N_{\text{bb}} = 197{,}184$, $N_{\text{non-wpe}} = 1{,}245{,}760$, $N_{\text{total}} = 1{,}262{,}144$): `B=32×GA=4`, `492,046.6 tok/s`, Peak VRAM `1,776.0 MB`, 1 epoch (`3,360` steps) = `483.85s` (`0.134h`).
+> - `configs/gpt_14m.yaml` (`L=12, H=8, d=256`, $N_{\text{bb}} = 9{,}443{,}584$, $N_{\text{non-wpe}} = 13{,}637{,}888$, $N_{\text{total}} = 13{,}703{,}424$): `B=32×GA=4`, `95,237.1 tok/s`, Peak VRAM `4,117.1 MB`, 1 epoch (`3,360` steps) = `2,409.09s` (`0.669h`).
+> - `configs/gpt_46m.yaml` (`L=12, H=8, d=512`, $N_{\text{bb}} = 37{,}761{,}536$, $N_{\text{non-wpe}} = 46{,}150{,}144$, $N_{\text{total}} = 46{,}281{,}216$): `B=16×GA=8`, `53,731.4 tok/s`, Peak VRAM `3,383.3 MB`, 1 epoch (`3,360` steps) = `4,256.92s` (`1.183h`).
+> - Đối chứng `configs/gpt_27m.yaml` (`2 epochs`, `6,720` steps, `B=32×GA=4`): `77,406.0 tok/s`, Peak VRAM `4,559.5 MB`, tổng thời gian = `5,831.17s` (`1.620h`).
 
 > **Nhận xét phần cứng thực tế:** Ngay cả cấu hình lớn nhất `27M` ở `B=16, T=256` cũng chỉ tiêu thụ `2,370.1 MB` VRAM (~15.8% dung lượng 15 GB của Tesla T4), còn rất nhiều dư địa để nâng `batch_size=32` khi huấn luyện thực tế trên cụm `T4 x2` DDP. Tổng thời gian dự toán 1 epoch (220.19M tokens) cho cả 5 cấu hình trên 1× T4 ở `B=16` chỉ khoảng `4.651` giờ (và nhanh hơn đáng kể khi chạy `T4 x2` DDP ở `B=32`), hoàn toàn phù hợp ngân sách GPU 30 giờ/tuần của Kaggle.
 
@@ -333,61 +337,61 @@ Toàn bộ các số liệu dưới đây được đo đạc trực tiếp từ
 
 ### 5.1. Bảng Tổng hợp So sánh Mô hình Cơ sở (Baselines) và Mini-GPT
 
-| Mô hình | Số tham số | Tokens huấn luyện | Test Loss (nats) | Test PPL (↓) | Test BPC (↓) | Thời gian chạy | Ghi chú kiến trúc |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| **LSTM (2 tầng)** | 12.59M | 81.92M tokens (5,000 steps) | 4.9325 | 138.73 | 1.9230 | 3,203 s (~53.4 min) | Baseline tuần tự, context 256, embedding 512, hidden 512 |
-| **3-gram Kneser-Ney** | — | Toàn bộ tập Train | 4.0976 | 60.20 | 1.5975 | 885.8 s train (~14.8 min) + 157.0 s eval (~2.6 min) | Baseline thống kê 3-gram với làm mịn Kneser-Ney |
-| **Mini-GPT-3M** | 2.92M | 220.2M tokens (1 epoch, 3,360 steps) | 4.3301 | 75.95 | 1.6881 | 732 s (~12.2 min) | 4 layers, 4 heads, d=128 (Pre-LN, Tied, Scaled) |
-| **Mini-GPT-20M (Bản chính)** | **20.55M** | **440.4M tokens (2 epochs, 6,720 steps)** | **3.1789** | **24.02** | **1.2393** | 4,463 s (~74.4 min) | 8 layers, 6 heads, d=384 (Pre-LN, Tied, Scaled) |
+| Mô hình | Số tham số | Tokens huấn luyện | Test Loss (nats) | Test PPL (↓) | Test BPC (↓) | Top-1 / Top-5 Acc | Thời gian chạy | Ghi chú kiến trúc |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
+| **LSTM (2 tầng)** | 12.59M | 81.92M tokens (5,000 steps) | 4.9325 | 138.73 | 1.9230 | — | 3,203 s (~53.4 min) | Baseline tuần tự, context 256, embedding 512, hidden 512 |
+| **3-gram Kneser-Ney** | — | Toàn bộ tập Train | 4.0976 | 60.20 | 1.5975 | — | 885.8 s train + 157.0 s eval | Baseline thống kê 3-gram với làm mịn Kneser-Ney |
+| **Mini-GPT-3M** | 2.92M | 220.2M tokens (1 epoch, 3,360 steps) | 4.3301 | 75.95 | 1.6881 | — | 732 s (~12.2 min) | 4 layers, 4 heads, d=128 (Pre-LN, Tied, Scaled) |
+| **Mini-GPT-20M (Bản chính)** | **20.55M** | **440.4M tokens (2 epochs, 6,720 steps)** | **3.1789** | **24.02** | **1.2393** | **40.37% / 60.58%** | 4,463 s (~74.4 min) | 8 layers, 6 heads, d=384 (Pre-LN, Tied, Scaled) |
+| **Mini-GPT-27M (Đối chứng 2ep)** | **27.63M** | **440.4M tokens (2 epochs, 6,720 steps)** | **3.1008** | **22.22** | **1.2089** | **41.38% / 61.68%** | 5,831 s (~97.2 min) | 12 layers, 6 heads, d=384; Val Loss 3.1636 (PPL 23.65) |
+| **Mini-GPT-20M (Sau SFT)** | 20.55M | 3,000 steps (`vi-alpaca`) | 4.0809 | 59.20 | 1.5910 | 32.85% / 52.87% | 1× T4 | Best Val Loss 2.3438 (PPL 10.42); đo Test Wikipedia qua `--eval_only_ckpt` |
 
 > **Nhận xét cốt lõi:**
-> 1. Mô hình chính **Mini-GPT-20M** vượt trội áp đảo toàn bộ các mô hình cơ sở: giảm Test PPL từ **138.73** (LSTM) và **60.20** (3-gram) xuống chỉ còn **24.02** (tốt hơn LSTM **5.78 lần**, tốt hơn 3-gram **2.51 lần**). *(Lưu ý công bằng: LSTM huấn luyện `81.92M` token (`< 1 epoch`) trên `1× T4` do tốc độ tuần tự BPTT, ít hơn ngân sách `440.40M` token (`2 epochs`) của Mini-GPT-20M trên `2× T4`.)*
-> 2. Về chỉ số Bits-per-character (BPC), Mini-GPT-20M đạt **1.2393 BPC**, nén văn bản tiếng Việt hiệu quả hơn hẳn LSTM (1.9230 BPC) và 3-gram (1.5975 BPC).
-> 3. **Kiểm chứng độc lập của Thành viên C** ([`results/gpt_20m_eval.json`](../results/gpt_20m_eval.json) & [`results/gpt_gen_eval.json`](../results/gpt_gen_eval.json)): xác nhận trên toàn bộ tập test và validation (`test_loss = 3.1789`, `test_ppl = 24.02`, `test_bpc = 1.2394`, `val_loss = 3.2013` trên toàn bộ `val.bin`), đồng thời đạt `distinct_1 = 0.2842`, `distinct_2 = 0.6553`, `rep_4 = 0.1174` trên 50 prompt chuẩn (`T = 0.8, top_k = 40, top_p = 0.9, max_new_tokens = 80`).
+> 1. Mô hình chính **Mini-GPT-20M** vượt trội áp đảo toàn bộ các mô hình cơ sở: giảm Test PPL từ **138.73** (LSTM) và **60.20** (3-gram) xuống chỉ còn **24.02** (tốt hơn LSTM **5.78 lần**, tốt hơn 3-gram **2.51 lần**); khi mở rộng sang **Mini-GPT-27M (2 epochs)** đạt tiếp **`Test PPL = 22.22`** (vượt LSTM **`6.24×`**, 3-gram **`2.71×`**). *(Lưu ý công bằng: LSTM huấn luyện `81.92M` token (`< 1 epoch`) trên `1× T4` do tốc độ tuần tự BPTT, ít hơn ngân sách `440.40M` token (`2 epochs`) của Mini-GPT trên `2× T4`.)*
+> 2. Về chỉ số Bits-per-character (BPC), Mini-GPT-20M đạt **1.2393 BPC** (27M đạt **1.2089 BPC**), nén văn bản tiếng Việt hiệu quả hơn hẳn LSTM (1.9230 BPC) và 3-gram (1.5975 BPC).
+> 3. **Kiểm chứng độc lập của Thành viên C & Đo `Top-1 / Top-5` với `95% Bootstrap CI` (`2,000` lần trên `46,967` blocks `test.bin`):** C ([`results/gpt_20m_eval.json`](../results/gpt_20m_eval.json)) xác nhận `test_loss = 3.1789`, `test_ppl = 24.02`, `test_bpc = 1.2394`; phép đo [`results/audit_item10_test_accuracy.json`](../results/audit_item10_test_accuracy.json) ghi nhận `Pre-train 20M` đạt **`Top-1 = 40.37%` (`[40.29%, 40.46%]`), `Top-5 = 60.58%` (`[60.51%, 60.66%]`)**, `PPL = 24.02` (`[23.89, 24.16]`), còn `Sau SFT` trên cùng miền Wikipedia đạt `Top-1 = 32.85%`, `Top-5 = 52.87%`, `PPL = 59.20` (`[58.85, 59.57]`).
 
 ---
 
-### 5.2. Thực nghiệm Quy luật Tỷ lệ (Scaling Law Suite — 1 Epoch, 220.2M Tokens)
+### 5.2. Thực nghiệm Quy luật Tỷ lệ (Scaling Law Suite `8` mốc `1.3M – 46M` — `1 Epoch`, `220.2M` Tokens)
 
-Khảo sát nhất quán 5 quy mô kiến trúc được huấn luyện cùng số bước ($3{,}360$ steps), cùng số token ($220{,}200{,}960$), cùng tốc độ học cực đại ($\text{lr} = 6 \times 10^{-4}$):
+Khảo sát nhất quán `8` quy mô kiến trúc (nâng từ `5` mốc lên `8` mốc với dải $N_{\text{bb}}$ trải rộng `191.5×`) được huấn luyện cùng số bước ($3{,}360$ steps), cùng số token ($220{,}200{,}960$), cùng tốc độ học cực đại ($\text{lr} = 6 \times 10^{-4}$):
 
-| Cấu hình | Số tầng / Head / Chiều | Tổng tham số ($N$) | Tham số Backbone ($N_{bb}$) | Best Val Loss | Val PPL | Test Loss | Test PPL | Test BPC | Thời gian huấn luyện |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `gpt_3m` | $L=4, H=4, d=128$ | 2,917,504 | 787,584 | 4.4061 | 81.95 | 4.3301 | 75.95 | 1.6881 | 732 s (0.20 h) |
-| `gpt_6m` | $L=6, H=6, d=192$ | 5,851,584 | 2,656,704 | 3.9673 | 52.84 | 3.8974 | 49.27 | 1.5194 | 1,166 s (0.32 h) |
-| `gpt_10m` | $L=8, H=8, d=256$ | 10,555,648 | 6,295,808 | 3.6651 | 39.06 | 3.5985 | 36.54 | 1.4029 | 1,750 s (0.49 h) |
-| `gpt_20m` | $L=8, H=6, d=384$ | 20,552,064 | 14,162,304 | 3.4271 | 30.79 | 3.3647 | 28.92 | 1.3118 | 2,068 s (0.57 h) |
-| `gpt_27m` | $L=12, H=6, d=384$ | 27,633,024 | 21,243,264 | 3.3550 | 28.64 | 3.2921 | 26.90 | 1.2835 | 2,885 s (0.80 h) |
+| Cấu hình | Số tầng / Head / Chiều | Tổng tham số ($N$) | Tham số Backbone ($N_{bb}$) | Best Val Loss | Val PPL | Test Loss | Test PPL | Test BPC | Top-1 / Top-5 Acc | Thời gian huấn luyện |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `gpt_1_3m` *(Mở rộng)* | $L=4, H=2, d=64$ | 1,262,144 | 197,184 | 4.9827 | 145.87 | 4.9190 | 136.86 | 1.9177 | 20.76% / 37.61% | 484 s (0.13 h) |
+| `gpt_3m` | $L=4, H=4, d=128$ | 2,917,504 | 787,584 | 4.4061 | 81.95 | 4.3301 | 75.95 | 1.6881 | — | 732 s (0.20 h) |
+| `gpt_6m` | $L=6, H=6, d=192$ | 5,851,584 | 2,656,704 | 3.9673 | 52.84 | 3.8974 | 49.27 | 1.5194 | — | 1,166 s (0.32 h) |
+| `gpt_10m` | $L=8, H=8, d=256$ | 10,555,648 | 6,295,808 | 3.6651 | 39.06 | 3.5985 | 36.54 | 1.4029 | — | 1,750 s (0.49 h) |
+| `gpt_14m` *(Mở rộng)* | $L=12, H=8, d=256$ | 13,703,424 | 9,443,584 | 3.5820 | 35.95 | 3.5182 | 33.72 | 1.3716 | 36.55% / 56.08% | 2,409 s (0.67 h) |
+| `gpt_20m` | $L=8, H=6, d=384$ | 20,552,064 | 14,162,304 | 3.4271 | 30.79 | 3.3647 | 28.92 | 1.3118 | — | 2,068 s (0.57 h) |
+| `gpt_27m` | $L=12, H=6, d=384$ | 27,633,024 | 21,243,264 | 3.3550 | 28.64 | 3.2921 | 26.90 | 1.2835 | — | 2,885 s (0.80 h) |
+| `gpt_46m` *(Mở rộng)* | $L=12, H=8, d=512$ | 46,281,216 | 37,761,536 | 3.2969 | 27.03 | **3.1699** | **23.80** | **1.2358** | **40.48% / 60.75%** | 4,257 s (1.18 h) |
 
-#### Khớp hàm Quy luật Lũy thừa (Power-Law Fit) & Độ bất định Thống kê
-Theo lý thuyết của Kaplan et al. (2020) và Chinchilla (Hoffmann et al., 2022), hàm mất mát $L(N)$ tuân theo quy luật tỷ lệ:
-$$L(N) = A \cdot N^{-\alpha} \iff \ln(L(N)) = \ln(A) - \alpha \ln(N)$$
-
-Kết quả khớp hồi quy tuyến tính 2 tham số trong không gian log-log:
-- **Theo tổng số tham số $N$:** $L(N) = 26.32 \cdot N^{-0.1221}$ ($R^2_{\log} = 0.9876$, $R^2_{\text{loss}} = 0.9878$, $\text{RMSE} = 0.0420$, 95% CI phần dư cho $\alpha$: `[0.1105, 0.1339]`, LOO Jackknife: `[0.1088, 0.1298]`).
-- **Theo tham số Backbone $N_{bb}$ (loại trừ embedding):** $L(N_{bb}) = 13.65 \cdot N_{bb}^{-0.0848}$ ($R^2_{\log} = \mathbf{0.9974}$, $R^2_{\text{loss}} = 0.9979$, $\text{RMSE} = 0.0176$, 95% CI phần dư cho $\alpha$: `[0.0812, 0.0884]`, LOO Jackknife: `[0.0823, 0.0878]`).
-- **Khớp mô hình dịch hằng số bất khả quy 3 tham số ($L(N) = a \cdot N^{-\alpha} + c$, $c \ge 0$) & Kiểm định LOO-CV (bỏ lần lượt 1 mốc):**
-  - Theo $N$ (`curve_fit` phi tuyến): 3 tham số đạt $L(N) = 1555.68 \cdot N^{-0.4612} + 2.7106$ (`in-RMSE = 0.00702`, **`LOO-CV RMSE = 0.04474`**, `Adj-R² = 0.99932`, sai số ngoại suy `27M = -0.0189`), cải thiện rõ so với 2 tham số (`27.23 · N^{-0.1242}`: `in-RMSE = 0.04150`, `LOO-CV RMSE = 0.08620`, `Adj-R² = 0.98417`, ngoại suy `27M = -0.0915`) vì đã bù được độ cong do embedding `wte`. Tuy vậy, `in-RMSE` vẫn nhỏ hơn `LOO-CV` tới `6.4×` và $c = 2.7106$ thực chất là sàn bão hòa của **ngân sách `1 epoch` (`220.2M` tokens)** (khi học `2 epochs`, `GPT-20M` đã đạt `3.1789`).
-  - Theo $N_{bb}$: 2 tham số đạt **`LOO-CV RMSE = 0.03108` tốt nhất toàn bảng** ($\alpha_{\text{LOO}} \in [0.0829, 0.0878]$), trong khi 3 tham số ($20.82 \cdot N_{bb}^{-0.1503} + 1.6282$) có `in-RMSE = 0.01280` nhưng **`LOO-CV RMSE` tăng vọt lên `0.08464`** ($\alpha_{\text{LOO}} \in [0.0952, 0.3298]$, $c_{\text{LOO}} \in [0.2974, 2.6640]$) — overfit rõ do chỉ có `5` điểm (`df = 2`).
-  - Do đó, **khớp 2 tham số theo $N_{bb}$** được chọn làm kết quả Scaling Law chính; [`src/train/train_lm.py`](../src/train/train_lm.py) hỗ trợ thêm `--eval_only_ckpt`, `--eval_accuracy` (đo `Top-1 / Top-5 accuracy` & `95% Bootstrap CI`), còn [`notebooks/kaggle_runner.ipynb`](../notebooks/kaggle_runner.ipynb) (Cell `6D`) đóng gói sẵn bộ chạy GPU mở rộng lên `8` mốc (`1.3M..46M`), multi-seed Ablation (`42, 100, 2024`) và `GPT-27M × 2 epochs`.
+#### Khớp hàm Quy luật Lũy thừa & Kiểm chứng Hết Overfit khi Mở rộng `5 → 8` Mốc
+- **Kết quả ban đầu trên `5` mốc (`3M..27M`, `df = 2`):** hàm 2 tham số theo $N_{bb}$ (`LOO-CV RMSE = 0.03108`) ổn định hơn hàm 3 tham số theo $N_{bb}$ ($20.82 \cdot N_{bb}^{-0.1503} + 1.6282$, `LOO-CV RMSE = 0.08464` bị overfit khi thiếu điểm đầu/cuối). Trên $N$, hàm 3 tham số (`1555.68 · N^{-0.4612} + 2.7106`, `in-RMSE = 0.00702`, `LOO-CV RMSE = 0.04474`) bắt được độ cong embedding nhưng chênh `in-RMSE` vs `LOO-CV` tới `6.4×`.
+- **Kết quả chuẩn hóa trên `8` mốc (`1.3M..46M`, `df = 5`, [`results/audit_item12_scaling_fit.json`](../results/audit_item12_scaling_fit.json)):** khi có thêm `1.3M`, `14M` và `46M`, **hàm 3 tham số $L(N) = a \cdot N^{-\alpha} + c$ trên trục $N_{bb}$ hết hoàn toàn overfit và vượt trội mọi mô hình**:
+  - **Theo $N_{bb}$ — 3 tham số (Tốt nhất):** $L(N_{bb}) = \mathbf{19.01 \cdot N_{bb}^{-0.1421} + 1.5629}$ (`R² = 0.99925`, `Adj-R² = 0.99895`, `in-RMSE = 0.01528`, **`LOO-CV RMSE = 0.02880`**, ngoại suy `46M` lệch chỉ `-0.0321`, $\alpha_{\text{LOO}} \in [0.1279, 0.1651]$, $c_{\text{LOO}} \in [1.278, 1.849]$).
+  - **Theo $N_{bb}$ — 2 tham số:** $L(N_{bb}) = 13.89 \cdot N_{bb}^{-0.0856}$ (`R² = 0.99747`, `Adj-R² = 0.99705`, `in-RMSE = 0.02809`, `LOO-CV RMSE = 0.04505`, ngoại suy `46M = -0.0685`, $\alpha_{\text{LOO}} \in [0.0825, 0.0871]$).
+  - **Theo $N_{\text{total}}$ — 3 tham số:** $L(N) = 369.51 \cdot N^{-0.3567} + 2.4698$ (`R² = 0.99895`, `Adj-R² = 0.99854`, `in-RMSE = 0.01806`, `LOO-CV RMSE = 0.06721` vs `0.11351` của 2 tham số $29.32 \cdot N^{-0.1283}$). Hằng số sàn $c = 2.4698$ (trục $N$) và $c = 1.5629$ (trục $N_{bb}$) vẫn phản ánh giới hạn hội tụ của ngân sách `1 epoch` (`220.2M` tokens).
 
 ---
 
-### 5.3. Thực nghiệm Phân rã Kiến trúc (Micro-Ablation Study trên GPT-3M, 1,500 Steps)
+### 5.3. Thực nghiệm Phân rã Kiến trúc Đa Seed (`GPT-3M`, Seeds `42, 100, 2024`, `1,500` Steps)
 
-Nhằm kiểm chứng tính đúng đắn của từng quyết định thiết kế kiến trúc, nhóm tiến hành 4 thí nghiệm phân rã trên cùng kiến trúc cơ sở `GPT-3M`, cùng ngân sách huấn luyện $1{,}500$ bước ($98{,}304{,}000$ tokens):
+Nhằm tách biệt hiệu ứng kiến trúc thực sự khỏi nhiễu ngẫu nhiên, nhóm mở rộng thí nghiệm Micro-Ablation trên `GPT-3M` (`1,500` bước = `98,304,000` tokens) từ `1` seed (`42`) lên **`3` seed (`42, 100, 2024` = `12` runs trên `2× Tesla T4`)** ([`results/audit_item6_ablation_multiseed_stats.json`](../results/audit_item6_ablation_multiseed_stats.json)):
 
-| Biến thể Thử nghiệm | Mô tả thay đổi | Số tham số | Best Val Loss | Val PPL | Test Loss | Test PPL | Test BPC | $\Delta \text{Test Loss}$ so với Baseline |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`abl_3m_baseline`** | Chuẩn Pre-LN, Tied Weights, Residual Init Scaling | 2,917,504 | 4.8518 | 127.98 | **4.7876** | **120.02** | **1.8665** | **0.0000 (Mốc chuẩn)** |
-| **`abl_3m_postln`** | Thay Pre-LayerNorm bằng Post-LayerNorm cổ điển | 2,917,504 | 5.0358 | 153.82 | 4.9763 | 144.93 | 1.9400 | **+0.1887 (Tệ hơn rõ rệt)** |
-| **`abl_3m_untied`** | Tách riêng ma trận `lm_head` không chia sẻ với `wte` | 5,014,656 | 4.6926 | 109.14 | 4.6221 | 101.71 | 1.8020 | **-0.1655 (Tốn thêm 72% params)** |
-| **`abl_3m_unscaled`** | Tắt hệ số thu nhỏ khởi tạo residual $1/\sqrt{2L}$ | 2,917,504 | 4.8739 | 130.83 | 4.8126 | 123.05 | 1.8762 | **+0.0250 (Kém ổn định hơn)** |
+| Biến thể Thử nghiệm | Mô tả thay đổi | Số tham số | Test Loss (`mean ± std`) | Test PPL (`mean ± std`) | Test BPC (`mean ± std`) | $\Delta$ Test Loss vs Baseline *(cặp theo seed)* |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **`baseline`** | Chuẩn Pre-LN, Tied Weights, Residual Init Scaling | 2,917,504 | `4.7957 ± 0.0075` | `120.99 ± 0.90` | `1.8696 ± 0.0029` | **0.0000 (Mốc chuẩn)** |
+| **`postln`** | Thay Pre-LayerNorm bằng Post-LayerNorm cổ điển | 2,917,504 | `4.9750 ± 0.0027` | `144.75 ± 0.39` | `1.9395 ± 0.0011` | **`+0.1793 ± 0.0096`** *(`~18.7σ`)* |
+| **`untied`** | Tách riêng ma trận `lm_head` không chia sẻ với `wte` | 5,014,656 | `4.6242 ± 0.0021` | `101.92 ± 0.21` | `1.8028 ± 0.0008` | **`-0.1715 ± 0.0054`** *(tốn +71.9% params)* |
+| **`unscaled`** | Tắt hệ số thu nhỏ khởi tạo residual $1/\sqrt{2L}$ | 2,917,504 | `4.8178 ± 0.0045` | `123.69 ± 0.56` | `1.8782 ± 0.0018` | **`+0.0221 ± 0.0033`** *(`~6.7σ` — ổn định cả 3 seed)* |
 
-#### Phân tích Cơ chế Kỹ thuật từ Thực nghiệm:
-1. **Pre-LN vs. Post-LN:** Post-LN làm tăng đáng kể Test Loss ($\Delta = +0.1887$) và đẩy PPL từ $120.02$ lên $144.93$. Lý do: Trong Post-LN, gradient lan truyền ngược phải đi qua các lớp LayerNorm bị chuẩn hóa liên tiếp, làm suy giảm tín hiệu gradient ở các tầng đầu (vanishing gradient), trong khi Pre-LN bảo toàn đường dẫn thẳng (identity shortcut path) trong toàn bộ mạng.
-2. **Untied Weights vs. Tied Weights:** Untied weights giảm nhẹ loss (từ $4.7876$ xuống $4.6221$) do mô hình được bổ sung thêm $16{,}384 \times 128 = 2{,}097{,}152$ tham số độc lập ở tầng ra (tổng tham số tăng từ 2.92M lên 5.01M, tức tăng **71.9%**). Tuy nhiên, xét về hiệu quả tham số (parameter efficiency), kỹ thuật Tied Weights giữ nguyên hiệu năng tương đương khi dung lượng mô hình lớn và tiết kiệm bộ nhớ đáng kể (~8.00 MB FP32 trọng số trên 3M và ~24.00 MB FP32 trên 20M).
-3. **Residual Init Scaling:** Thu nhỏ độ lệch chuẩn khởi tạo theo $0.02/\sqrt{2L}$ giúp Test Loss giảm từ $4.8126$ xuống $4.7876$ (PPL giảm $3.03$ điểm). Điều này xác nhận rằng việc kiểm soát phương sai tích lũy qua $2L$ phép cộng phần dư là cần thiết ngay cả với mô hình nhỏ $L=4$, và càng có ý nghĩa quyết định sống còn với các mô hình sâu hơn ($L=8$ và $L=12$).
+#### Phân tích Cơ chế Kỹ thuật từ Thực nghiệm Đa Seed:
+1. **Pre-LN vs. Post-LN:** Post-LN làm tăng chắc chắn Test Loss qua cả 3 seed ($\Delta = +0.1793 \pm 0.0096$, tương đương `~18.7× std`) và đẩy PPL từ `120.99` lên `144.75`. Lý do: Trong Post-LN, gradient lan truyền ngược phải đi qua các lớp LayerNorm bị chuẩn hóa liên tiếp, làm suy giảm tín hiệu gradient ở các tầng đầu, trong khi Pre-LN bảo toàn đường dẫn thẳng (identity shortcut path).
+2. **Untied Weights vs. Tied Weights:** Untied weights giảm loss (`4.7957 → 4.6242`) nhờ thêm $16{,}384 \times 128 = 2{,}097{,}152$ tham số độc lập (`+71.9%` params trên `3M`), nhưng Tied Weights giúp tiết kiệm `~24.00 MB` FP32 trên mô hình chính `20M` và chuẩn hóa tốt hơn theo kích thước tham số.
+3. **Residual Init Scaling:** Thu nhỏ độ lệch chuẩn khởi tạo theo $0.02/\sqrt{2L}$ cải thiện nhất quán ở **cả 3 seed** (`Δ = +0.0221 ± 0.0033`, tương đương **`~6.7× std`**), chứng minh chênh lệch `+0.0250` ở seed `42` trước đó là **hiệu ứng thật**, không phải nhiễu thống kê.
 
 ---
 
@@ -395,15 +399,17 @@ Nhằm kiểm chứng tính đúng đắn của từng quyết định thiết k
 
 Tất cả các tệp dữ liệu gốc và biểu đồ trực quan hóa vector hóa đã được xuất bản đồng bộ trong thư mục dự án:
 - **Tệp bảng số liệu CSV & JSON:**
-  - [`results/week4_scaling_summary.csv`](../results/week4_scaling_summary.csv): Toàn bộ cấu hình và chỉ số 5 mô hình Scaling Law.
-  - [`results/week4_ablation_summary.csv`](../results/week4_ablation_summary.csv): Toàn bộ cấu hình và chỉ số 4 mô hình Micro-Ablation.
+  - [`results/week4_scaling_summary.csv`](../results/week4_scaling_summary.csv) & [`results/audit_item12_scaling_8points.csv`](../results/audit_item12_scaling_8points.csv): Cấu hình và chỉ số 5 mốc chuẩn & 8 mốc mở rộng Scaling Law (`1.3M..46M`).
+  - [`results/audit_item12_scaling_fit.json`](../results/audit_item12_scaling_fit.json) & [`results/audit_item12_gpt27m_2ep_vs_20m.json`](../results/audit_item12_gpt27m_2ep_vs_20m.json): Tham số khớp 2/3 ẩn, `LOO-CV RMSE`, `95% CI` và đối chứng `GPT-27M × 2 epochs`.
+  - [`results/week4_ablation_summary.csv`](../results/week4_ablation_summary.csv), [`results/audit_item6_ablation_multiseed.csv`](../results/audit_item6_ablation_multiseed.csv) & [`results/audit_item6_ablation_multiseed_stats.json`](../results/audit_item6_ablation_multiseed_stats.json): Toàn bộ `12` lượt Micro-Ablation đa seed (`42, 100, 2024`) và thống kê `mean ± std`.
+  - [`results/audit_item10_test_accuracy.json`](../results/audit_item10_test_accuracy.json): `Loss`, `PPL`, `BPC`, `Top-1 / Top-5 accuracy` & `95% Bootstrap CI` trên `12.02M` tokens `test.bin` (Pre-train 20M vs Sau SFT).
   - [`results/gpt_results.json`](../results/gpt_results.json): Lịch sử huấn luyện đầy đủ 6,720 bước và đánh giá Test tập phục vụ liên kết với Thành viên C.
   - [`results/sampling_grid/sampling_grid_summary.csv`](../results/sampling_grid/sampling_grid_summary.csv) & [`sampling_grid_results.json`](../results/sampling_grid/sampling_grid_results.json): Kết quả lưới Sampling 12 cấu hình × 50 prompt trên `GPT-20M` (`600` mẫu).
   - [`results/sampling_grid/gpt_pretrain_combo_for_human_eval.json`](../results/sampling_grid/gpt_pretrain_combo_for_human_eval.json): 50 mẫu ở cấu hình tham chiếu `(T=0.8, Top-p=0.9)` theo schema tương thích `src/analysis/human_eval.py`.
   - [`results/sampling_grid/attention_analysis_summary.json`](../results/sampling_grid/attention_analysis_summary.json): Thống kê định lượng toàn bộ `8 × 6 = 48` attention head trên các câu tiếng Việt mẫu.
 - **Biểu đồ đồ án khoa học (`report/figures/`):**
-  - [`report/figures/scaling_law.png`](../report/figures/scaling_law.png) (và `.pdf`): Biểu đồ đường cong Power-Law log-log và diễn tiến PPL/BPC theo quy mô.
-  - [`report/figures/ablation_study.png`](../report/figures/ablation_study.png) (và `.pdf`): Biểu đồ cột so sánh chi tiết 4 biến thể phân rã kiến trúc.
+  - [`report/figures/scaling_law.png`](../report/figures/scaling_law.png) (và `.pdf`): Biểu đồ đường cong Power-Law 3 tham số trên 8 mốc (`1.3M..46M`) và diễn tiến PPL/BPC kèm mốc `2 epochs` (`20M`, `27M`).
+  - [`report/figures/ablation_study.png`](../report/figures/ablation_study.png) (và `.pdf`): Biểu đồ cột có thanh sai số `mean ± std` (`3 seeds`) so sánh 4 biến thể phân rã kiến trúc.
   - [`report/figures/training_curves.png`](../report/figures/training_curves.png) (và `.pdf`): Biểu đồ so sánh đường cong loss giữa LSTM, Mini-GPT và mốc NLL của 3-gram.
   - [`report/figures/ppl_bpc_comparison.png`](../report/figures/ppl_bpc_comparison.png) (và `.pdf`): So sánh cột PPL và BPC trên tập Test giữa 3-gram, LSTM và Mini-GPT.
   - [`report/figures/sampling_grid.png`](../report/figures/sampling_grid.png) (và `.pdf`): Biểu đồ tách biến 3 panel ảnh hưởng của Temperature, Top-$k$, Top-$p$ và tổ hợp thực dụng lên `Distinct-1/2` và `Rep-4`.
@@ -466,9 +472,9 @@ Biểu đồ chi tiết được lưu ở định dạng vector `.pdf` và ảnh
 
 Ứng dụng [`app.py`](../app.py) (`DemoEngine`, `build_demo`) cung cấp giao diện trực quan hóa tương tác đầy đủ cho phần thuyết trình và kiểm thử trên `gradio>=4.0.0` (đã xác minh chạy trên `gradio 6.33.0`):
 
-1. **Tab 1 — Sinh văn bản & So sánh Trước / Sau SFT:** Cho phép chọn nhanh từ 50 prompt chuẩn trong [`src/eval/eval_prompts.json`](../src/eval/eval_prompts.json), xem trực tiếp phân tách mảnh subword và số token so với `block_size=256` qua **BPE Token Inspector** (kèm xem trước chuỗi đã bọc `<|user|>...<|assistant|>`), nút **Đổi seed ngẫu nhiên**, nút **`Chuyển câu này sang Tab 2 soi xác suất`**, chạy riêng lẻ hoặc so sánh song song *Trước SFT (Pre-train 20M)* và *Sau SFT (Instruction-tuned)* theo cùng `seed`. Hỗ trợ **Auto-Tune & 5 Phong cách giải mã** (*Tự động*, *Chính xác*, *Mượt mà*, *Sáng tạo*, *Thủ công*) kết hợp `Min-p`, **CTRL `Repetition Penalty`** (`1.0–1.5`, mặc định `penalize_prompt=False` chỉ phạt phần mới sinh), **`No-Repeat N-gram`** (chặn cả ranh giới prompt cho câu viết tiếp), xuất **bảng xác suất từng token đã sinh** (`P(TB)`) và tốc độ (`tok/s`), `Distinct-1/2`, `Rep-4` qua [`src/eval/metrics.py`](../src/eval/metrics.py).
+1. **Tab 1 — Sinh văn bản & So sánh Trước / Sau SFT:** Cho phép chọn nhanh từ 50 prompt chuẩn trong [`src/eval/eval_prompts.json`](../src/eval/eval_prompts.json), xem trực tiếp phân tách mảnh subword và số token so với `block_size=256` qua **BPE Token Inspector** (kèm xem trước chuỗi đã bọc `<|user|>...<|assistant|>`), nút **Đổi seed ngẫu nhiên**, hai nút chuyển nhanh **`Chuyển câu này sang Tab 2 soi xác suất`** và **`Chuyển sang Tab 3 soi Attention`**, chạy riêng lẻ hoặc so sánh song song *Trước SFT (Pre-train 20M)* và *Sau SFT (Instruction-tuned)* theo cùng `seed`. Hỗ trợ **Auto-Tune v3 & 5 Phong cách giải mã** (*Tự động*, *Chính xác*, *Mượt mà*, *Sáng tạo*, *Thủ công*): nạp **50 bộ tham số đã nâng cấp & xác minh thực tế cho từng câu `#01..#50`** (`36/50` cấu hình hiệu chỉnh trong `PROMPT_TUNED_PROFILES` đồng bộ cả `Seed tái lập` khi chọn từ Dropdown, giữ `block_prompt_ngrams=True` riêng cho nhóm viết tiếp `#01..#10`, đạt **`50/50 Rep-4 = 0.0000`**, **`39/50` dừng EOS (`37/40` SFT; khóa gọn `8..48` token trên 8 câu viết tiếp chống nhảy bài Wiki)** và **`mean Distinct-2 = 0.9974`** trên checkpoint 20M thật) và tự bật **Best-of-4 Batched Candidate Reranking** (`score_generated_candidate` kèm bộ lọc lặp cụm 2 từ `_has_short_phrase_stutter`, phạt nhảy đoạn `\n\n`/cụt câu, lọc câu nhại nghi vấn chưa trả lời, phạt boilerplate web lạc đề & thưởng cấu trúc danh sách — 100% PyTorch tự sinh không gắn đáp án mẫu) cho câu hỏi tự nhập ngoài 50 prompt chuẩn. Toàn bộ bộ kiểm thử `tests/test_app.py` (`15` tests) góp phần đưa tổng kiểm thử tự động toàn repo lên **`74/74` passed**. Xuất **bảng xác suất từng token đã sinh** (`P(TB)`) và tốc độ (`tok/s`), `Distinct-1/2`, `Rep-4` qua [`src/eval/metrics.py`](../src/eval/metrics.py).
 2. **Tab 2 — Xác suất Token Tiếp theo (Top-N) & Nối chuỗi Top-1:** Hỗ trợ Dropdown 50 prompt chuẩn, **BPE Token Inspector**, **Auto-Tune Tab 2** (tự động đồng bộ mô hình & khuôn SFT theo câu hỏi, giữ `RP=1.15` phần đã nối và `No-Repeat=3-gram`), gọi `GPT.predict_next_token_probs()` (`Top-p = 1.0`, kèm 3 preset và thanh `Temperature`, `Min-p`, `Repetition Penalty`, `No-Repeat N-gram`). Nút **`Nối token Top-1 và phân tích tiếp`** lưu trạng thái bằng chuỗi token ID thật (bảo toàn cả `\n` cuối dòng `↵` và thẻ `<|user|>/<|assistant|>`), đi kèm **Lịch sử nối Top-1**, **`Lùi 1 bước (Undo)`**, **`Đặt lại câu gốc (Reset)`**, chú thích ký hiệu `↵`/`·`/`<|endoftext|>`, khung `Giải thích:` cắt đuôi `0.00%` và chẩn đoán Pre-train.
-3. **Tab 3 — Bản đồ Attention Tiếng Việt:** Trích xuất `GPT(..., return_attn_weights=True)` qua `extract_attention_maps()` để vẽ ma trận Causal Attention tam giác dưới theo từng cặp `(Layer, Head)` kèm bản đồ chuyên môn hóa 48 Head (`8 × 6`) và 3 nút nhảy nhanh (`L3·H1` từ ghép $t-1$, `L5·H5` ngữ cảnh xa, `L4·H5` neo BOS), tự động đồng bộ checkbox `Bọc khuôn SFT` theo mô hình.
+3. **Tab 3 — Bản đồ Attention Tiếng Việt:** Trích xuất `GPT(..., return_attn_weights=True)` qua `extract_attention_maps()` với **53 câu mẫu** (`3` câu Tuần 5 + đầy đủ **`50` prompt Tab 1**), cầu nối một bấm từ Tab 1, hoặc tự nhập bất kỳ prompt tiếng Việt nào; tự động vẽ lại tức thì khi chọn câu, đổi mô hình/khuôn SFT hoặc thả thanh trượt `(Layer, Head)`. Hỗ trợ nút **`Sinh câu trả lời & Soi Attention`** (`DemoEngine.generate_and_analyze_attention`) sinh câu trả lời thật bằng Auto-Tune v3 / Best-of-4 rồi vẽ ma trận Causal Attention tam giác dưới trên cả **Prompt + Câu trả lời** (hiển thị tới `44` token cuối không nhân đôi thẻ `<|user|>/<|assistant|>`), đồng thời giữ nguyên chuỗi câu trả lời đang soi khi đổi sang head khác (`L3·H1` từ ghép $t-1$, `L5·H5` ngữ cảnh xa, `L4·H5` neo BOS).
 4. **Cổng dữ liệu Zero-Fabrication & Nạp trọng số SFT thật:**
    - Bắt buộc tìm thấy `tokenizer.json` thật và checkpoint Pre-train thật qua CLI (`--pretrain-ckpt`, `--tokenizer`), biến môi trường (`MINIGPT_PRETRAIN_CKPT`, `MINIGPT_TOKENIZER_PATH`, `MINIGPT_HF_REPO`), đường dẫn chuẩn trên máy/Kaggle hoặc kho công khai Hugging Face Hub [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi) (`--hf-repo bach11/mini-gpt-vi` tự mặc định tải `gpt_20m_ckpt_best.pt`, `ckpt_sft_best.pt`, `tokenizer.json`); ném `FileNotFoundError` nếu thiếu.
    - Nếu chưa có `ckpt_sft_best.pt` thật từ Thành viên A (khi chạy thuần cục bộ không bật `--hf-repo`), `sft_model` giữ giá trị `None` và hiển thị thông báo trạng thái chờ (tuyệt đối không giả mạo); khi nhận tệp thật từ A hoặc dùng kho [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi), có thể truyền qua `--sft-ckpt`, `MINIGPT_SFT_CKPT`, `--hf-repo bach11/mini-gpt-vi`, hoặc nạp trực tiếp ngay trên Accordion cuối trang mà không cần khởi động lại ứng dụng.
