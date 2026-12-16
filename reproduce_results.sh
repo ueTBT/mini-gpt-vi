@@ -34,7 +34,9 @@ FIGURES_DIR="${FIGURES_DIR:-${REPO_ROOT}/report/figures}"
 WORK_DIR=""
 DEMO_HOST="${DEMO_HOST:-127.0.0.1}"
 DEMO_PORT="${DEMO_PORT:-7860}"
+SERVE_PORT="${SERVE_PORT:-8000}"
 INCLUDE_DATA=0
+EXTENDED_SCALING=0
 PRINT_ONLY=0
 
 usage() {
@@ -56,6 +58,7 @@ Chế độ (--mode):
   full       Chạy nối tiếp verify -> [data nếu bật --include-data] -> baselines
              -> pretrain -> scaling -> ablation -> sft -> eval -> figures.
   demo       Khởi chạy ứng dụng Demo Gradio 3 Tab (app.py).
+  serve      Khởi chạy máy chủ FastAPI SSE + Web Chat UI (serving/api.py).
 
 Tùy chọn chính:
   --mode MODE            Chọn chế độ chạy (mặc định: verify).
@@ -75,8 +78,9 @@ Tùy chọn chính:
   --nproc N              Số GPU DDP cho train_lm.py (mặc định: tự phát hiện).
   --seed N               Hạt giống ngẫu nhiên (mặc định: 42).
   --host HOST            Địa chỉ bind cho --mode demo (mặc định: 127.0.0.1).
-  --port PORT            Cổng cho --mode demo (mặc định: 7860).
+  --port PORT            Cổng cho --mode demo (7860) hoặc --mode serve (8000).
   --include-data         Gồm cả bước --mode data khi chạy --mode full.
+  --extended-scaling     Chạy đủ 8 mốc Scaling Law (1.3M..46M) ở --mode scaling.
   --print-only           Chỉ in kế hoạch & lệnh thực thi, không chạy huấn luyện.
   -h, --help             Hiển thị trợ giúp này.
 EOF
@@ -154,10 +158,15 @@ while [ "$#" -gt 0 ]; do
       ;;
     --port)
       DEMO_PORT="${2:-}"
+      SERVE_PORT="${2:-}"
       shift 2
       ;;
     --include-data)
       INCLUDE_DATA=1
+      shift
+      ;;
+    --extended-scaling)
+      EXTENDED_SCALING=1
       shift
       ;;
     --print-only)
@@ -192,7 +201,13 @@ resolve_python() {
   for cand in \
     "python3" \
     "python" \
-    "/c/Users/Admin/miniconda3/python.exe"; do
+    "${CONDA_PREFIX:+${CONDA_PREFIX}/bin/python}" \
+    "${CONDA_PREFIX:+${CONDA_PREFIX}/python.exe}" \
+    "${HOME}/miniconda3/bin/python" \
+    "${HOME}/miniconda3/python.exe" \
+    "${HOME}/anaconda3/bin/python" \
+    "${HOME}/anaconda3/python.exe"; do
+    [ -z "${cand}" ] && continue
     if command -v "${cand}" >/dev/null 2>&1; then
       if "${cand}" -c "import sys; assert sys.version_info[0] == 3" >/dev/null 2>&1; then
         echo "${cand}"
@@ -470,13 +485,41 @@ print(f"{'Mô hình / Mốc':<30} | {'Test Loss':>9} | {'Test PPL':>9} | {'Test 
 print("-" * 66)
 print(f"{'3-gram Kneser-Ney (C)':<30} | {ngram['test_avg_nll']:9.4f} | {ngram['test_ppl']:9.2f} | {ngram['test_bpc']:8.4f}")
 print(f"{'LSTM 2 tầng 12.59M (C)':<30} | {lstm['test_loss']:9.4f} | {lstm['test_ppl']:9.2f} | {lstm['test_bpc']:8.4f}")
-for item in week4.get("scaling_law", []):
-    label = f"Scaling {item['run_id']}"
-    print(f"{label:<30} | {item['test_loss']:9.4f} | {item['test_ppl']:9.2f} | {item['test_bpc']:8.4f}")
+
+audit_8pt = res_dir / "audit_item12_scaling_8points.csv"
+if audit_8pt.is_file():
+    with audit_8pt.open("r", encoding="utf-8", newline="") as handle:
+        for row in csv.DictReader(handle):
+            label = f"Scaling {row['run_id']}"
+            print(f"{label:<30} | {float(row['test_loss']):9.4f} | {float(row['test_ppl']):9.2f} | {float(row['test_bpc']):8.4f}")
+else:
+    for item in week4.get("scaling_law", []):
+        label = f"Scaling {item['run_id']}"
+        print(f"{label:<30} | {item['test_loss']:9.4f} | {item['test_ppl']:9.2f} | {item['test_bpc']:8.4f}")
+
 print(f"{'GPT-20M 2 epochs (chính, C eval)':<30} | {gpt_main['test_loss']:9.4f} | {gpt_main['test_ppl']:9.2f} | {gpt_main['test_bpc']:8.4f}")
-for item in week4.get("ablation_3m", []):
-    label = f"Ablation {item['run_id']}"
-    print(f"{label:<30} | {item['test_loss']:9.4f} | {item['test_ppl']:9.2f} | {item['test_bpc']:8.4f}")
+
+audit_27m = res_dir / "audit_item12_gpt27m_2ep_vs_20m.json"
+if audit_27m.is_file():
+    g27 = json.loads(audit_27m.read_text(encoding="utf-8")).get("gpt_27m_2ep", {})
+    if g27:
+        print(f"{'GPT-27M 2 epochs (audit)':<30} | {g27['test_loss']:9.4f} | {g27['test_ppl']:9.2f} | {g27['test_bpc']:8.4f}")
+
+audit_abl = res_dir / "audit_item6_ablation_multiseed_stats.json"
+if audit_abl.is_file():
+    abl_stats = json.loads(audit_abl.read_text(encoding="utf-8"))
+    for variant, st in abl_stats.items():
+        label = f"Ablation3s {variant}"
+        print(f"{label:<30} | {st['test_loss_mean']:9.4f} | {st['test_ppl_mean']:9.2f} | {st['test_bpc_mean']:8.4f}")
+else:
+    for item in week4.get("ablation_3m", []):
+        label = f"Ablation {item['run_id']}"
+        print(f"{label:<30} | {item['test_loss']:9.4f} | {item['test_ppl']:9.2f} | {item['test_bpc']:8.4f}")
+
+audit_fit = res_dir / "audit_item12_scaling_fit.json"
+if audit_fit.is_file():
+    fit_k3 = json.loads(audit_fit.read_text(encoding="utf-8"))["fits"]["N_backbone"]["k3"]
+    print(f"[Audit Fit 8pt N_backbone k3] R2={fit_k3['r2']:.5f} | LOO-CV RMSE={fit_k3['loo_cv_rmse']:.5f}")
 
 with log_csv.open("r", encoding="utf-8", newline="") as handle:
     rows = list(csv.DictReader(handle))
@@ -567,6 +610,10 @@ run_pretrain() {
 
 run_scaling() {
   local data_dir gpu_count grad_accum size
+  local -a scaling_sizes=("3m" "6m" "10m" "20m" "27m")
+  if [ "${EXTENDED_SCALING}" -eq 1 ]; then
+    scaling_sizes=("1_3m" "3m" "6m" "10m" "14m" "20m" "27m" "46m")
+  fi
   data_dir="$(resolve_data_dir)"
   require_pretrain_data "${data_dir}"
   gpu_count="$(detect_cuda_count)"
@@ -574,8 +621,8 @@ run_scaling() {
   if [ "${gpu_count}" -ge 2 ]; then
     grad_accum=4
   fi
-  log_section "[SCALING LAW — Thành viên B] 5 mốc 3M, 6M, 10M, 20M, 27M (3,360 steps = 1 epoch)"
-  for size in 3m 6m 10m 20m 27m; do
+  log_section "[SCALING LAW — Thành viên B] ${#scaling_sizes[@]} mốc Scaling Law (3,360 steps = 1 epoch, GPU=${gpu_count})"
+  for size in "${scaling_sizes[@]}"; do
     launch_train_lm "${gpu_count}" \
       --config "configs/gpt_${size}.yaml" \
       --data_dir "${data_dir}" \
@@ -666,7 +713,7 @@ run_sft() {
     --checkpoint "${pre_ckpt}" \
     --model-import src.models.gpt:load_gpt_from_checkpoint \
     --block-size 256 --batch-size 4 --grad-accum-steps 1 \
-    --epochs 3 --lr 1e-4 --eval-interval 50 --seed "${SEED}" "${sft_flags[@]}"
+    --epochs 3 --lr 1e-4 --eval-interval 250 --seed "${SEED}" "${sft_flags[@]}"
 }
 
 run_eval() {
@@ -782,6 +829,11 @@ run_demo() {
   run_cmd "${PYTHON_BIN}" -u "${REPO_ROOT}/app.py" "${demo_args[@]}"
 }
 
+run_serve() {
+  log_section "[SERVE — Thành viên B] Khởi chạy FastAPI SSE & Web UI tại http://${DEMO_HOST}:${SERVE_PORT}"
+  run_cmd "${PYTHON_BIN}" -m uvicorn serving.api:app --host "${DEMO_HOST}" --port "${SERVE_PORT}"
+}
+
 case "${MODE}" in
   verify)
     run_verify
@@ -824,6 +876,9 @@ case "${MODE}" in
     ;;
   demo)
     run_demo
+    ;;
+  serve)
+    run_serve
     ;;
   *)
     echo "[LỖI] Chế độ không hợp lệ: '${MODE}'." >&2

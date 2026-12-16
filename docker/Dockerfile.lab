@@ -1,0 +1,54 @@
+# syntax=docker/dockerfile:1
+
+FROM python:3.11.11-slim AS builder
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONDONTWRITEBYTECODE=1
+
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+
+RUN pip install --upgrade pip && \
+    pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.1.0"
+
+RUN pip install \
+      "numpy>=1.24.0" \
+      "tokenizers>=0.15.0,<1.0.0" \
+      "pyyaml>=6.0" \
+      "huggingface_hub>=0.20.0" \
+      "safetensors>=0.4.0" \
+      "matplotlib>=3.7.0" \
+      "scipy>=1.10.0" \
+      "gradio>=4.0.0"
+
+
+FROM python:3.11.11-slim AS runtime
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:$PATH" \
+    HF_HOME="/home/appuser/.cache/huggingface"
+
+RUN groupadd --gid 1000 appuser && \
+    useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash appuser
+
+COPY --from=builder /opt/venv /opt/venv
+
+WORKDIR /app
+
+COPY --chown=appuser:appuser src/ src/
+COPY --chown=appuser:appuser app.py app.py
+COPY --chown=appuser:appuser configs/ configs/
+
+RUN mkdir -p /home/appuser/.cache/huggingface /app/checkpoints && \
+    chown -R appuser:appuser /home/appuser /app/checkpoints
+
+USER appuser
+
+EXPOSE 7860
+
+HEALTHCHECK --interval=25s --timeout=5s --start-period=60s --retries=3 \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/', timeout=3).read()"
+
+CMD ["python", "app.py", "--hf-repo", "bach11/mini-gpt-vi", "--host", "0.0.0.0", "--port", "7860"]

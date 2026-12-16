@@ -222,11 +222,14 @@ def test_param_count() -> None:
 @pytest.mark.parametrize(
     ("yaml_name", "min_params", "max_params", "n_layer", "n_head", "n_embd"),
     [
+        ("gpt_1_3m.yaml", 1_250_000, 1_280_000, 4, 2, 64),
         ("gpt_3m.yaml", 2_850_000, 2_980_000, 4, 4, 128),
         ("gpt_6m.yaml", 5_800_000, 5_920_000, 6, 6, 192),
         ("gpt_10m.yaml", 10_500_000, 10_620_000, 8, 8, 256),
+        ("gpt_14m.yaml", 13_680_000, 13_730_000, 12, 8, 256),
         ("gpt_20m.yaml", 20_500_000, 20_620_000, 8, 6, 384),
         ("gpt_27m.yaml", 27_580_000, 27_700_000, 12, 6, 384),
+        ("gpt_46m.yaml", 46_250_000, 46_320_000, 12, 8, 512),
     ],
 )
 def test_param_count_yaml_configs(
@@ -237,7 +240,7 @@ def test_param_count_yaml_configs(
     n_head: int,
     n_embd: int,
 ) -> None:
-    """Kiểm chứng nạp 5 file YAML (3M–27M), khởi tạo GPT và khớp khoảng tham số mục tiêu."""
+    """Kiểm chứng nạp các file YAML Scaling Law (1.3M–46M), khởi tạo GPT và khớp khoảng tham số."""
     config = GPTConfig.from_yaml(CONFIGS_DIR / yaml_name)
     assert config.vocab_size == 16384
     assert config.block_size == 256
@@ -656,8 +659,8 @@ def test_repetition_penalty_in_generate_and_probs() -> None:
         single_prompt, temperature=1.0, top_n=config.vocab_size, repetition_penalty=1.5
     )
     seen_set = set(single_prompt[0].tolist())
-    base_map = {int(tid): float(pr) for tid, pr in zip(base_ids[0].tolist(), base_probs[0].tolist())}
-    pen_map = {int(tid): float(pr) for tid, pr in zip(pen_ids[0].tolist(), pen_probs[0].tolist())}
+    base_map = {int(tid): float(pr) for tid, pr in zip(base_ids[0].tolist(), base_probs[0].tolist(), strict=True)}
+    pen_map = {int(tid): float(pr) for tid, pr in zip(pen_ids[0].tolist(), pen_probs[0].tolist(), strict=True)}
     base_seen_mass = sum(base_map[tok_id] for tok_id in seen_set)
     pen_seen_mass = sum(pen_map[tok_id] for tok_id in seen_set)
     assert pen_seen_mass < base_seen_mass
@@ -681,5 +684,226 @@ def test_repetition_penalty_in_generate_and_probs() -> None:
         model.generate(prompt, max_new_tokens=1, repetition_penalty=0.0)
     with pytest.raises(ValueError, match="repetition_penalty"):
         model.predict_next_token_probs(prompt, repetition_penalty=float("nan"))
+
+
+def test_decoding_enhancements_prompt_exempt_ngram_min_p_and_batch_eos() -> None:
+    """Kiểm chứng penalize_prompt=False, no_repeat_ngram_size, min_p và giữ EOS theo batch."""
+    torch.manual_seed(7)
+    config = _make_tiny_config(vocab_size=32, block_size=16, dropout=0.0)
+    model = GPT(config)
+    model.eval()
+    prompt = torch.randint(0, config.vocab_size, (2, 6))
+
+    # 1. penalize_prompt=False không phạt từ trong prompt ở bước 0 (khớp logit gốc không phạt)
+    _, unpenalized_step0 = model.predict_next_token_probs(
+        prompt, temperature=0.0, top_n=1, repetition_penalty=1.0
+    )
+    out_gen_only = model.generate(
+        prompt,
+        max_new_tokens=6,
+        temperature=0.0,
+        use_cache=True,
+        repetition_penalty=1.5,
+        penalize_prompt=False,
+    )
+    out_gen_only_nocache = model.generate(
+        prompt,
+        max_new_tokens=6,
+        temperature=0.0,
+        use_cache=False,
+        repetition_penalty=1.5,
+        penalize_prompt=False,
+    )
+    assert torch.equal(out_gen_only[:, prompt.size(1)], unpenalized_step0[:, 0])
+    assert torch.equal(out_gen_only, out_gen_only_nocache)
+
+    # 2. no_repeat_ngram_size chặn lặp N-gram trên phần mới sinh và giữ tương đương KV-Cache
+    for ng in (2, 3):
+        out_ng_cache = model.generate(
+            prompt,
+            max_new_tokens=14,
+            temperature=0.0,
+            use_cache=True,
+            no_repeat_ngram_size=ng,
+        )
+        out_ng_nocache = model.generate(
+            prompt,
+            max_new_tokens=14,
+            temperature=0.0,
+            use_cache=False,
+            no_repeat_ngram_size=ng,
+        )
+        assert torch.equal(out_ng_cache, out_ng_nocache)
+        for row_idx in range(out_ng_cache.size(0)):
+            gen_seq = out_ng_cache[row_idx, prompt.size(1) :].tolist()
+            ngrams = [tuple(gen_seq[i : i + ng]) for i in range(len(gen_seq) - ng + 1)]
+            assert len(ngrams) == len(set(ngrams))
+
+    # 3. min_p lọc đuôi xác suất thấp, luôn giữ Top-1 và khớp predict_next_token_probs
+    probs_minp, _ids_minp = model.predict_next_token_probs(
+        prompt, temperature=0.8, top_n=config.vocab_size, min_p=0.5
+    )
+    assert torch.allclose(probs_minp.sum(dim=-1), torch.ones(2), atol=1e-5)
+    assert torch.all(probs_minp[:, 0] > 0.0)
+    assert int((probs_minp[0] > 0.0).sum().item()) <= config.vocab_size
+
+    torch.manual_seed(123)
+    out_minp_cache = model.generate(
+        prompt, max_new_tokens=6, temperature=0.8, min_p=0.2, use_cache=True
+    )
+    torch.manual_seed(123)
+    out_minp_nocache = model.generate(
+        prompt, max_new_tokens=6, temperature=0.8, min_p=0.2, use_cache=False
+    )
+    assert torch.equal(out_minp_cache, out_minp_nocache)
+
+    # Kiểm tra đầu vào không hợp lệ cho min_p và no_repeat_ngram_size
+    with pytest.raises(ValueError, match="min_p"):
+        model.generate(prompt, max_new_tokens=1, min_p=1.2)
+    with pytest.raises(ValueError, match="min_p"):
+        model.predict_next_token_probs(prompt, min_p=-0.1)
+    with pytest.raises(ValueError, match="no_repeat_ngram_size"):
+        model.generate(prompt, max_new_tokens=1, no_repeat_ngram_size=-1)
+
+    # 4. Batch > 1 với EOS: dòng đã chạm EOS giữ nguyên eos_token_id thay vì sinh token rác
+    class _FixedBatchEOSGPT(GPT):
+        def forward(self, idx, targets=None, past_key_values=None, use_cache=False):  # type: ignore[override]
+            batch, seq_len = idx.shape
+            step_logits = torch.zeros(
+                (batch, 1 if use_cache and past_key_values is not None else seq_len, self.config.vocab_size),
+                dtype=torch.float32,
+                device=idx.device,
+            )
+            # Dòng 0 luôn chọn token 1 (EOS) ở mọi bước; dòng 1 chọn token 2 trước, rồi mới chọn EOS (1)
+            step_logits[0, -1, 1] = 10.0
+            if int(idx[1, -1].item()) == 2:
+                step_logits[1, -1, 1] = 10.0
+            else:
+                step_logits[1, -1, 2] = 10.0
+            new_cache = [(torch.zeros(1), torch.zeros(1))] if use_cache else None
+            return (step_logits, None, new_cache) if use_cache else (step_logits, None)
+
+    stub = _FixedBatchEOSGPT(config)
+    batch_prompt = torch.tensor([[4, 5], [4, 5]], dtype=torch.long)
+    batch_out = stub.generate(
+        batch_prompt, max_new_tokens=5, temperature=0.0, eos_token_id=1, use_cache=False
+    )
+    assert batch_out[0, 2:].tolist() == [1, 1]
+    assert batch_out[1, 2:].tolist() == [2, 1]
+
+
+def test_step_stats_parity_and_prompt_boundary_ngram_blocking() -> None:
+    """Kiểm chứng return_step_stats khớp predict_next_token_probs và block_prompt_ngrams chặn lặp ranh giới prompt."""
+    torch.manual_seed(11)
+    config = _make_tiny_config(vocab_size=32, block_size=16, dropout=0.0)
+    model = GPT(config)
+    model.eval()
+
+    prompt = torch.tensor([[2, 5, 7, 9, 11]], dtype=torch.long)
+
+    # 1. return_step_stats=True trên cả sampling và greedy khớp xác suất predict_next_token_probs
+    torch.manual_seed(99)
+    gen_res = model.generate(
+        prompt,
+        max_new_tokens=5,
+        temperature=0.75,
+        top_k=12,
+        top_p=0.9,
+        min_p=0.05,
+        repetition_penalty=1.15,
+        no_repeat_ngram_size=3,
+        penalize_prompt=False,
+        block_prompt_ngrams=True,
+        use_cache=True,
+        return_step_stats=True,
+    )
+    assert isinstance(gen_res, tuple)
+    out_s, stats_s = gen_res
+    assert len(stats_s) == 5
+
+    torch.manual_seed(99)
+    out_nocache, stats_nocache = model.generate(
+        prompt,
+        max_new_tokens=5,
+        temperature=0.75,
+        top_k=12,
+        top_p=0.9,
+        min_p=0.05,
+        repetition_penalty=1.15,
+        no_repeat_ngram_size=3,
+        penalize_prompt=False,
+        block_prompt_ngrams=True,
+        use_cache=False,
+        return_step_stats=True,
+    )
+    assert torch.equal(out_s, out_nocache)
+    assert len(stats_s) == len(stats_nocache)
+    for st_c, st_nc in zip(stats_s, stats_nocache, strict=True):
+        assert int(st_c["step"]) == int(st_nc["step"])
+        assert int(st_c["chosen_id"]) == int(st_nc["chosen_id"])
+        assert int(st_c["top1_id"]) == int(st_nc["top1_id"])
+        assert math.isclose(float(st_c["chosen_prob"]), float(st_nc["chosen_prob"]), abs_tol=1e-5)
+        assert math.isclose(float(st_c["top1_prob"]), float(st_nc["top1_prob"]), abs_tol=1e-5)
+
+    prompt_len = prompt.size(1)
+    for idx_step, st in enumerate(stats_s):
+        cur_prefix = out_s[:, : prompt_len + idx_step]
+        probs_ref, ids_ref = model.predict_next_token_probs(
+            cur_prefix,
+            temperature=0.75,
+            top_k=12,
+            top_p=0.9,
+            min_p=0.05,
+            top_n=config.vocab_size,
+            repetition_penalty=1.15,
+            no_repeat_ngram_size=3,
+            penalize_prompt=False,
+            prompt_len=prompt_len,
+            block_prompt_ngrams=True,
+        )
+        prob_map = {
+            int(tid): float(pr)
+            for tid, pr in zip(ids_ref[0].tolist(), probs_ref[0].tolist(), strict=True)
+        }
+        assert int(st["top1_id"]) == int(ids_ref[0, 0].item())
+        assert math.isclose(float(st["top1_prob"]), float(probs_ref[0, 0].item()), abs_tol=1e-5)
+        assert math.isclose(float(st["chosen_prob"]), prob_map[int(st["chosen_id"])], abs_tol=1e-5)
+
+    # 2. block_prompt_ngrams=True chặn lặp cụm 3-gram xuất hiện trong prompt
+    class _RepeatPromptTailGPT(GPT):
+        def forward(self, idx, targets=None, past_key_values=None, use_cache=False):  # type: ignore[override]
+            batch, seq_len = idx.shape
+            logits = torch.zeros((batch, seq_len, self.config.vocab_size), device=idx.device)
+            # Khi 2 token cuối là [5, 7], luôn ưu tiên cao nhất cho 9 để lặp [5, 7, 9]
+            if idx[0, -2:].tolist() == [5, 7]:
+                logits[:, -1, 9] = 10.0
+                logits[:, -1, 10] = 5.0
+            else:
+                logits[:, -1, 5] = 10.0
+            new_cache = [(torch.zeros(1), torch.zeros(1))] if use_cache else None
+            return (logits, None, new_cache) if use_cache else (logits, None)
+
+    ng_stub = _RepeatPromptTailGPT(config)
+    tail_prompt = torch.tensor([[5, 7, 9, 5, 7]], dtype=torch.long)
+    blocked_out = ng_stub.generate(
+        tail_prompt,
+        max_new_tokens=1,
+        temperature=0.0,
+        no_repeat_ngram_size=3,
+        block_prompt_ngrams=True,
+        use_cache=False,
+    )
+    assert int(blocked_out[0, -1].item()) == 10
+
+    unblocked_probs, unblocked_ids = ng_stub.predict_next_token_probs(
+        tail_prompt,
+        temperature=0.0,
+        top_n=2,
+        no_repeat_ngram_size=3,
+        prompt_len=tail_prompt.size(1),
+        block_prompt_ngrams=True,
+    )
+    assert int(unblocked_ids[0, 0].item()) == 10
+    assert math.isclose(float(unblocked_probs[0, 0].item()), 1.0, abs_tol=1e-5)
 
 

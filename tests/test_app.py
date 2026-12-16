@@ -8,6 +8,7 @@ trích xuất bản đồ nhiệt Attention kèm xử lý biên và khởi tạo
 
 from __future__ import annotations
 
+import io
 import math
 import sys
 from pathlib import Path
@@ -500,4 +501,669 @@ def test_hf_repo_auto_resolves_all_three_default_filenames(
     assert engine.pretrain_model is not None
     assert engine.sft_model is not None
     assert "Sau SFT:** Sẵn sàng" in engine.status_markdown()
+
+
+def test_auto_tune_profiles_and_demo_audit_fixes(tmp_path: Path) -> None:
+    """Kiểm chứng Auto-Tune 5 dạng câu hỏi và các bản vá F3/F4/F5 trên app.py."""
+    pre_ckpt, tok_path, sft_ckpt = _build_tiny_engine_fixtures(tmp_path, with_sft=True)
+    engine = demo_app.DemoEngine.from_paths(
+        pretrain_ckpt=pre_ckpt,
+        tokenizer_path=tok_path,
+        sft_ckpt=sft_ckpt,
+        device_arg="cpu",
+    )
+
+    # 1. Auto-Tune phân loại chuẩn 5 dạng câu hỏi (kể cả câu người dùng tự gõ ngoài catalog)
+    cases = [
+        ("Thủ đô của Việt Nam là thành phố nào?", "qa", True),
+        ("Nước nào đông dân nhất thế giới?", "qa", True),
+        ("Giải thích ngắn gọn mạng nơ-ron nhân tạo là gì.", "explanation", True),
+        ("Viết một đoạn văn ngắn về mùa thu Hà Nội.", "writing", True),
+        ("Tóm tắt đoạn văn sau thành một ý chính: Trời hôm nay rất đẹp.", "summarization_reasoning", True),
+        ("Ngày xửa ngày xưa, ở một ngôi làng nhỏ ven sông có", "continuation", False),
+    ]
+    for prompt_text, expected_cat, expected_sft in cases:
+        profile = demo_app.recommend_decoding_profile(prompt_text, engine.prompts_catalog)
+        assert profile.category == expected_cat
+        assert profile.apply_sft_template is expected_sft
+        assert profile.penalize_prompt is False
+        banner = demo_app.format_auto_tune_markdown(profile, enabled=True)
+        assert profile.label in banner
+        assert "Auto-Tune (Đang bật)" in banner
+
+    manual_banner = demo_app.format_auto_tune_markdown(
+        demo_app.AUTO_DECODE_PROFILES["qa"], enabled=False
+    )
+    assert "Auto-Tune (Đang tắt" in manual_banner
+
+    # 2. Fix F3: Chuyển radio sang Sau SFT mặc định bật khuôn SFT; Pre-train thì tắt
+    assert demo_app._default_sft_template_for_model(demo_app.MODE_SFT) is True
+    assert demo_app._default_sft_template_for_model(demo_app.MODE_PRETRAIN) is False
+
+    # 3. Fix F4.1: Chuỗi đã có thẻ <|user|>/<|assistant|> phải giữ nguyên ký tự xuống dòng cuối
+    sft_raw_prompt = "<|user|>\nXin chào bạn\n<|assistant|>\n"
+    prepared = engine._prepare_prompt_text(sft_raw_prompt, "sft", True)
+    assert prepared == sft_raw_prompt
+    assert prepared.endswith("<|assistant|>\n")
+
+    # 4. Fix F4.2: analyze_next_token(..., create_figure=False) không rò rỉ figure matplotlib
+    figs_before = len(plt.get_fignums())
+    res_no_fig = engine.analyze_next_token(
+        model_kind="sft",
+        prompt="Thủ đô của Việt Nam là thành phố nào?",
+        temperature=0.8,
+        apply_sft_template=True,
+        create_figure=False,
+    )
+    assert res_no_fig.figure is None
+    assert len(plt.get_fignums()) == figs_before
+    assert len(res_no_fig.rows) == 10
+
+    # 5. generate_single với min_p + no_repeat_ngram_size + penalize_prompt=False hiển thị đầy đủ metrics
+    res_auto = engine.generate_single(
+        model_kind="sft",
+        prompt="Thủ đô của Việt Nam là thành phố nào?",
+        max_new_tokens=10,
+        temperature=0.35,
+        top_k=30,
+        top_p=0.85,
+        min_p=0.08,
+        repetition_penalty=1.12,
+        no_repeat_ngram_size=3,
+        penalize_prompt=False,
+        apply_sft_template=True,
+        seed=42,
+    )
+    assert res_auto.available is True
+    assert "RP: 1.12" in res_auto.status_message
+    assert "Min-p: 0.08" in res_auto.status_message
+    assert "No-Repeat: 3-gram" in res_auto.status_message
+
+
+def test_tab2_prob_auto_tune_and_pretrain_diagnostic(tmp_path: Path) -> None:
+    """Kiểm chứng Auto-Tune Tab 2, làm sạch inspector Pre-train, lọc min_p và chẩn đoán."""
+    pre_ckpt, tok_path, sft_ckpt = _build_tiny_engine_fixtures(tmp_path, with_sft=True)
+    engine = demo_app.DemoEngine.from_paths(
+        pretrain_ckpt=pre_ckpt,
+        tokenizer_path=tok_path,
+        sft_ckpt=sft_ckpt,
+        device_arg="cpu",
+    )
+
+    # 1. recommend_prob_config chọn Sau SFT + T thấp cho câu hỏi; Pre-train + T=0.6 cho viết tiếp
+    qa_cfg = demo_app.recommend_prob_config(
+        "Sông nào dài nhất ở Việt Nam?",
+        engine.prompts_catalog,
+        sft_available=True,
+    )
+    assert qa_cfg.model_choice == demo_app.MODE_SFT
+    assert qa_cfg.apply_sft_template is True
+    assert qa_cfg.temperature == pytest.approx(0.35)
+
+    cont_cfg = demo_app.recommend_prob_config(
+        "Ngày xửa ngày xưa, ở một ngôi làng nhỏ ven sông có",
+        engine.prompts_catalog,
+        sft_available=True,
+    )
+    assert cont_cfg.model_choice == demo_app.MODE_PRETRAIN
+    assert cont_cfg.apply_sft_template is False
+    assert cont_cfg.temperature == pytest.approx(0.60)
+
+    # Multi-step <|user|>...<|assistant|> giữ nguyên chế độ SFT và nhiệt độ QA
+    step_cfg = demo_app.recommend_prob_config(
+        "<|user|>\nThủ đô của Việt Nam là thành phố nào?\n<|assistant|>\nThủ",
+        engine.prompts_catalog,
+        sft_available=True,
+    )
+    assert step_cfg.model_choice == demo_app.MODE_SFT
+    assert step_cfg.apply_sft_template is True
+    assert step_cfg.temperature == pytest.approx(0.35)
+
+    # Fallback an toàn khi thiếu SFT
+    no_sft_cfg = demo_app.recommend_prob_config(
+        "Sông nào dài nhất ở Việt Nam?",
+        engine.prompts_catalog,
+        sft_available=False,
+    )
+    assert no_sft_cfg.model_choice == demo_app.MODE_PRETRAIN
+    assert no_sft_cfg.apply_sft_template is False
+
+    # 2. BPE Token Inspector không hiển thị nhầm khuôn SFT khi chọn Trước SFT
+    pre_inspector = engine.inspect_prompt_tokens(
+        "Sông nào dài nhất ở Việt Nam?",
+        apply_sft_template=True,
+        model_kind=demo_app.MODE_PRETRAIN,
+    )
+    assert "Không áp dụng cho mô hình" in pre_inspector
+
+    # 3. analyze_next_token hỗ trợ lọc min_p và hiển thị chú thích cắt đuôi khi có hạng 0.00%
+    res_minp = engine.analyze_next_token(
+        model_kind=demo_app.MODE_SFT,
+        prompt="Thủ đô của Việt Nam là thành phố nào?",
+        temperature=0.1,
+        top_k=0,
+        top_p=1.0,
+        min_p=0.5,
+        top_n=20,
+        apply_sft_template=True,
+    )
+    try:
+        assert math.isclose(sum(float(r[3]) for r in res_minp.rows), 100.0, abs_tol=1.0)
+        assert float(res_minp.rows[0][3]) > 0.0
+        if any(float(r[3]) == 0.0 for r in res_minp.rows):
+            assert "Min-p=0.50" in res_minp.summary_markdown
+    finally:
+        if res_minp.figure is not None:
+            plt.close(res_minp.figure)
+
+    # 4. build_demo dựng trọn vẹn gr.Blocks mới (cả Auto-Tune Tab 1 và Tab 2)
+    blocks = demo_app.build_demo(engine)
+    try:
+        assert isinstance(blocks, gr.Blocks)
+    finally:
+        blocks.close()
+
+
+def test_tab1_tab2_unified_probs_styles_newline_and_undo(tmp_path: Path) -> None:
+    """Kiểm chứng phong cách giải mã Tab 1, thống kê xác suất sinh, giữ \\n và Undo/Reset Tab 2."""
+    pre_ckpt, tok_path, sft_ckpt = _build_tiny_engine_fixtures(tmp_path, with_sft=True)
+    engine = demo_app.DemoEngine.from_paths(
+        pretrain_ckpt=pre_ckpt,
+        tokenizer_path=tok_path,
+        sft_ckpt=sft_ckpt,
+        device_arg="cpu",
+    )
+
+    # 1. resolve_decoding_profile hỗ trợ 5 phong cách và giữ đúng khuôn SFT theo loại prompt
+    qa_prompt = "Thủ đô của Việt Nam là thành phố nào?"
+    cont_prompt = "Việc đọc sách mỗi ngày giúp mở rộng kiến thức và"
+    for style in demo_app.STYLE_CHOICES:
+        qa_prof = demo_app.resolve_decoding_profile(qa_prompt, style=style, catalog=engine.prompts_catalog)
+        cont_prof = demo_app.resolve_decoding_profile(cont_prompt, style=style, catalog=engine.prompts_catalog)
+        assert qa_prof.apply_sft_template is True
+        assert cont_prof.apply_sft_template is False
+        assert cont_prof.block_prompt_ngrams is True
+        if style == demo_app.STYLE_PRECISE:
+            assert qa_prof.temperature == pytest.approx(0.15)
+            assert qa_prof.min_p == pytest.approx(0.15)
+
+    # 2. Tab 1 generate_single xuất step_prob_rows, avg_chosen_prob_pct khớp analyze_next_token bước 1
+    gen_res = engine.generate_single(
+        model_kind=demo_app.MODE_PRETRAIN,
+        prompt="Trí tuệ nhân tạo đang",
+        max_new_tokens=6,
+        temperature=0.75,
+        top_k=30,
+        top_p=0.9,
+        min_p=0.05,
+        repetition_penalty=1.18,
+        no_repeat_ngram_size=3,
+        penalize_prompt=False,
+        block_prompt_ngrams=True,
+        apply_sft_template=False,
+        seed=42,
+    )
+    assert gen_res.available is True
+    assert len(gen_res.step_prob_rows) >= 1
+    assert "P(TB):" in gen_res.status_message
+    assert "Bước 1" in gen_res.first_step_summary
+
+    step1_check = engine.analyze_next_token(
+        model_kind=demo_app.MODE_PRETRAIN,
+        prompt="Trí tuệ nhân tạo đang",
+        temperature=0.75,
+        top_k=30,
+        top_p=0.9,
+        min_p=0.05,
+        top_n=10,
+        repetition_penalty=1.18,
+        no_repeat_ngram_size=3,
+        penalize_prompt=False,
+        block_prompt_ngrams=True,
+        create_figure=False,
+    )
+    assert gen_res.step_prob_rows[0][3] == step1_check.top1_label
+    assert math.isclose(float(gen_res.step_prob_rows[0][4]), step1_check.top1_prob_pct, abs_tol=0.02)
+
+    # 3. Regression test: _prepare_prompt_text phải giữ '\n' cuối dòng cho Pre-train (tránh lặp vô hạn ↵)
+    nl_prompt = "Việc đọc sách mỗi ngày.\n"
+    assert engine._prepare_prompt_text(nl_prompt, "pretrain", False) == nl_prompt
+    nl_ids = engine.tokenizer.encode(nl_prompt).ids
+    override_res = engine.analyze_next_token(
+        model_kind=demo_app.MODE_PRETRAIN,
+        prompt=nl_prompt,
+        temperature=0.60,
+        top_n=5,
+        prompt_ids_override=nl_ids,
+        prompt_prefix_len=len(nl_ids) - 1,
+        repetition_penalty=1.15,
+        no_repeat_ngram_size=3,
+        penalize_prompt=False,
+        block_prompt_ngrams=True,
+        create_figure=False,
+    )
+    assert override_res.prompt_ids == nl_ids
+
+    # 4. Chuỗi lịch sử Tab 2 + Lùi 1 bước (Undo) hoạt động nhất quán
+    history = [
+        {"step": 1, "id": 10, "label": "·các", "prob_pct": 18.5},
+        {"step": 2, "id": 20, "label": "·bạn", "prob_pct": 42.0},
+    ]
+    trace_md = demo_app.format_prob_trace_markdown(
+        engine.tokenizer,
+        cont_prompt,
+        [10, 20],
+        history,
+        engine.eos_token_id,
+        stopped_by_eos=False,
+    )
+    assert "Lịch sử nối Top-1 (`2` bước)" in trace_md
+    assert "`·các` (18.50%)" in trace_md
+
+    state = {
+        "base_prompt": cont_prompt,
+        "base_ids": [1, 2, 3],
+        "stepped_ids": [10, 20],
+        "history": history,
+        "model_choice": demo_app.MODE_PRETRAIN,
+        "apply_sft_template": False,
+    }
+    popped, prev_ids = demo_app.step_chain_pop_undo(state)
+    assert prev_ids == [1, 2, 3, 10]
+    assert len(popped["history"]) == 1
+    assert popped["stepped_ids"] == [10]
+
+
+def test_oo_matplotlib_no_pyplot_leak_and_dynamic_labels(tmp_path: Path) -> None:
+    """Kiểm chứng vẽ biểu đồ OO Matplotlib không rò rỉ pyplot figure và nhãn tham số động."""
+    pre_ckpt, tok_path, sft_ckpt = _build_tiny_engine_fixtures(tmp_path, with_sft=True)
+    engine = demo_app.DemoEngine.from_paths(
+        pretrain_ckpt=pre_ckpt,
+        tokenizer_path=tok_path,
+        sft_ckpt=sft_ckpt,
+        device_arg="cpu",
+    )
+
+    plt.close("all")
+    assert len(plt.get_fignums()) == 0
+
+    for idx in range(25):
+        res = engine.analyze_next_token(
+            model_kind="pretrain",
+            prompt="Trí tuệ nhân tạo đang",
+            temperature=0.8,
+            top_n=5,
+            create_figure=True,
+        )
+        assert isinstance(res.figure, matplotlib.figure.Figure)
+        if idx == 0:
+            buf = io.BytesIO()
+            res.figure.savefig(buf, format="png")
+            assert buf.tell() > 1000
+
+    for idx in range(5):
+        attn_res = engine.analyze_attention(
+            model_kind="pretrain",
+            text="Trí tuệ nhân tạo đang thay đổi",
+            layer_idx=0,
+            head_idx=0,
+        )
+        assert isinstance(attn_res.figure, matplotlib.figure.Figure)
+        if idx == 0:
+            buf_attn = io.BytesIO()
+            attn_res.figure.savefig(buf_attn, format="png")
+            assert buf_attn.tell() > 1000
+
+    assert len(plt.get_fignums()) == 0
+    assert demo_app._short_pretrain_tag({"n_params": 20_552_064}) == "Pre-train 20M"
+    assert demo_app._short_pretrain_tag({"n_params": 27_633_024}) == "Pre-train 27.6M"
+    assert demo_app._short_pretrain_tag({"n_params": 2_917_504}) == "Pre-train 2.9M"
+
+
+def test_per_prompt_50_configs_and_best_of_n_reranking(tmp_path: Path) -> None:
+    """Kiểm chứng 50 bộ tham số tinh chỉnh riêng khớp slider Tab 1 và Best-of-4 reranking cho câu mới."""
+    assert len(demo_app.PROMPT_TUNED_PROFILES) == 50
+    assert set(demo_app.PROMPT_TUNED_PROFILES.keys()) == set(range(1, 51))
+
+    for pid, prof in demo_app.PROMPT_TUNED_PROFILES.items():
+        assert 0.0 <= prof.temperature <= 1.5
+        assert math.isclose(
+            round(prof.temperature / 0.05) * 0.05,
+            prof.temperature,
+            abs_tol=1e-6,
+        )
+        assert 0 <= prof.top_k <= 200
+        assert prof.top_k % 5 == 0
+        assert 0.1 <= prof.top_p <= 1.0
+        assert math.isclose(
+            round(prof.top_p / 0.05) * 0.05,
+            prof.top_p,
+            abs_tol=1e-6,
+        )
+        assert 0.0 <= prof.min_p <= 0.3
+        assert math.isclose(
+            round(prof.min_p / 0.01) * 0.01,
+            prof.min_p,
+            abs_tol=1e-6,
+        )
+        assert 1.0 <= prof.repetition_penalty <= 1.5
+        assert math.isclose(
+            round(prof.repetition_penalty / 0.05) * 0.05,
+            prof.repetition_penalty,
+            abs_tol=1e-6,
+        )
+        assert 0 <= prof.no_repeat_ngram_size <= 5
+        assert 8 <= prof.max_new_tokens <= 200
+        assert prof.max_new_tokens % 4 == 0
+        assert 1 <= prof.recommended_seed <= 99999
+        assert prof.penalize_prompt is False
+        if pid <= 10:
+            assert prof.apply_sft_template is False
+            assert prof.block_prompt_ngrams is True
+        else:
+            assert prof.apply_sft_template is True
+            assert prof.block_prompt_ngrams is False
+
+    pre_ckpt, tok_path, sft_ckpt = _build_tiny_engine_fixtures(tmp_path, with_sft=True)
+    engine = demo_app.DemoEngine.from_paths(
+        pretrain_ckpt=pre_ckpt,
+        tokenizer_path=tok_path,
+        sft_ckpt=sft_ckpt,
+        device_arg="cpu",
+    )
+
+    assert len(engine.prompts_catalog) == 50
+    for item in engine.prompts_catalog:
+        rec = demo_app.recommend_decoding_profile(
+            str(item["prompt"]), engine.prompts_catalog
+        )
+        assert rec.prompt_id == int(item["id"])
+
+    custom_prompt = "Học sâu giúp ích gì trong đời sống hiện nay?"
+    custom_prof = demo_app.recommend_decoding_profile(
+        custom_prompt, engine.prompts_catalog
+    )
+    assert custom_prof.prompt_id is None
+    custom_md = demo_app.format_auto_tune_markdown(
+        custom_prof, True, demo_app.STYLE_AUTO, rerank_enabled=True
+    )
+    assert "Best-of-4 Reranking" in custom_md
+
+    p28_prompt = next(
+        str(item["prompt"]) for item in engine.prompts_catalog if int(item["id"]) == 28
+    )
+    p28_auto = demo_app.resolve_decoding_profile(
+        p28_prompt, style=demo_app.STYLE_AUTO, catalog=engine.prompts_catalog
+    )
+    p28_auto_md = demo_app.format_auto_tune_markdown(
+        p28_auto, True, demo_app.STYLE_AUTO, rerank_enabled=True
+    )
+    assert "Prompt #28" in p28_auto_md
+    assert f"Seed={p28_auto.recommended_seed}" in p28_auto_md
+    assert "Best-of-4 Reranking" not in p28_auto_md
+
+    p28_creative = demo_app.resolve_decoding_profile(
+        p28_prompt, style=demo_app.STYLE_CREATIVE, catalog=engine.prompts_catalog
+    )
+    p28_creative_md = demo_app.format_auto_tune_markdown(
+        p28_creative, True, demo_app.STYLE_CREATIVE, rerank_enabled=True
+    )
+    assert "Tinh chỉnh riêng cho" not in p28_creative_md
+    assert "Best-of-4 Reranking" not in p28_creative_md
+
+    clean_score = demo_app.score_generated_candidate(
+        prompt="Tại sao cần phân loại rác thải sinh hoạt?",
+        generated_text=(
+            "Phân loại rác thải sinh hoạt giúp tái chế tài nguyên, "
+            "giảm lượng rác chôn lấp và bảo vệ môi trường sống xanh sạch hơn."
+        ),
+        stopped_by_eos=True,
+        avg_prob_pct=68.0,
+        apply_sft_template=True,
+        category="explanation",
+    )
+    echo_score = demo_app.score_generated_candidate(
+        prompt="Tại sao cần phân loại rác thải sinh hoạt?",
+        generated_text="Tại sao cần phân loại rác thải sinh hoạt?",
+        stopped_by_eos=True,
+        avg_prob_pct=85.0,
+        apply_sft_template=True,
+        category="explanation",
+    )
+    repeat_score = demo_app.score_generated_candidate(
+        prompt="Tại sao cần phân loại rác thải sinh hoạt?",
+        generated_text=(
+            "Rác thải sinh hoạt là rác thải sinh hoạt là rác thải sinh hoạt "
+            "là rác thải sinh hoạt là rác thải sinh hoạt."
+        ),
+        stopped_by_eos=False,
+        avg_prob_pct=70.0,
+        apply_sft_template=True,
+        category="explanation",
+    )
+    assert clean_score > echo_score
+    assert clean_score > repeat_score
+
+    rerank_run_1 = engine.generate_single(
+        model_kind="sft",
+        prompt=custom_prompt,
+        max_new_tokens=8,
+        temperature=0.7,
+        top_k=20,
+        top_p=0.9,
+        min_p=0.05,
+        repetition_penalty=1.15,
+        no_repeat_ngram_size=3,
+        seed=42,
+        apply_sft_template=True,
+        num_candidates=4,
+        candidate_category="explanation",
+    )
+    rerank_run_2 = engine.generate_single(
+        model_kind="sft",
+        prompt=custom_prompt,
+        max_new_tokens=8,
+        temperature=0.7,
+        top_k=20,
+        top_p=0.9,
+        min_p=0.05,
+        repetition_penalty=1.15,
+        no_repeat_ngram_size=3,
+        seed=42,
+        apply_sft_template=True,
+        num_candidates=4,
+        candidate_category="explanation",
+    )
+    assert rerank_run_1.available is True
+    assert len(rerank_run_1.step_prob_rows) >= 1
+    assert "Best-of-4 (#" in rerank_run_1.status_message
+    assert rerank_run_1.generated_text == rerank_run_2.generated_text
+    assert rerank_run_1.step_prob_rows == rerank_run_2.step_prob_rows
+    assert rerank_run_1.avg_chosen_prob_pct == rerank_run_2.avg_chosen_prob_pct
+    assert (
+        rerank_run_1.status_message.split(" | ", 1)[1]
+        == rerank_run_2.status_message.split(" | ", 1)[1]
+    )
+
+
+def test_tab3_50_prompts_custom_generate_and_attention_map(tmp_path: Path) -> None:
+    """Kiểm chứng Tab 3 giải mã đủ 53 câu mẫu, sinh câu trả lời rồi soi Attention Map không nhân đôi thẻ."""
+    pre_ckpt, tok_path, sft_ckpt = _build_tiny_engine_fixtures(tmp_path, with_sft=True)
+    engine = demo_app.DemoEngine.from_paths(
+        pretrain_ckpt=pre_ckpt,
+        tokenizer_path=tok_path,
+        sft_ckpt=sft_ckpt,
+        device_arg="cpu",
+    )
+
+    for sent in demo_app.DEFAULT_ATTENTION_SENTENCES:
+        assert (
+            demo_app.extract_prompt_text(f"[Tuần 5] {sent}", engine.prompts_catalog)
+            == sent
+        )
+
+    assert len(engine.prompts_catalog) == 50
+    for item in engine.prompts_catalog:
+        choice = demo_app.format_prompt_choice(item)
+        assert (
+            demo_app.extract_prompt_text(choice, engine.prompts_catalog)
+            == str(item["prompt"])
+        )
+
+    plt.close("all")
+    assert len(plt.get_fignums()) == 0
+
+    p11_prompt = next(
+        str(item["prompt"]) for item in engine.prompts_catalog if int(item["id"]) == 11
+    )
+    gen_p11, attn_p11, combined_p11 = engine.generate_and_analyze_attention(
+        model_kind="sft",
+        prompt=p11_prompt,
+        layer_idx=1,
+        head_idx=0,
+        apply_sft_template=True,
+        max_new_tokens=8,
+    )
+    assert gen_p11.available is True
+    assert combined_p11.count("<|user|>") == 1
+    assert combined_p11.count("<|assistant|>") == 1
+    assert isinstance(attn_p11.figure, matplotlib.figure.Figure)
+    assert len(attn_p11.token_labels) >= 4
+    assert len(plt.get_fignums()) == 0
+
+    custom_prompt = "Việt Nam có những danh lam thắng cảnh nào nổi tiếng?"
+    gen_custom, attn_custom, combined_custom = engine.generate_and_analyze_attention(
+        model_kind="sft",
+        prompt=custom_prompt,
+        layer_idx=1,
+        head_idx=1,
+        apply_sft_template=True,
+        max_new_tokens=8,
+        rerank_custom=True,
+    )
+    assert gen_custom.available is True
+    assert "Best-of-4 (#" in gen_custom.status_message
+    assert combined_custom.count("<|user|>") == 1
+    assert combined_custom.count("<|assistant|>") == 1
+    assert isinstance(attn_custom.figure, matplotlib.figure.Figure)
+    assert len(attn_custom.token_labels) >= 4
+    assert len(plt.get_fignums()) == 0
+
+    blocks = demo_app.build_demo(engine)
+    try:
+        assert isinstance(blocks, gr.Blocks)
+    finally:
+        blocks.close()
+
+
+def test_score_generated_candidate_stutter_and_focus_filters() -> None:
+    """Kiểm tra các bộ lọc Auto-Tune v3: lặp cụm 2 từ, ngắt dòng Wiki, nhại câu hỏi, boilerplate web và thưởng danh sách."""
+    stuttered_words = demo_app._extract_words(
+        "Microsoft Windows, Microsoft Windows và Microsoft Windows"
+    )
+    clean_words = demo_app._extract_words(
+        "Học máy giúp phân tích dữ liệu y tế chính xác và hiệu quả."
+    )
+    assert demo_app._has_short_phrase_stutter(stuttered_words) is True
+    assert demo_app._has_short_phrase_stutter(clean_words) is False
+
+    # 1. Phạt lặp cụm ngắn kiểu Microsoft Windows trên nhánh SFT
+    score_stutter = demo_app.score_generated_candidate(
+        prompt="Trình bày ngắn gọn về Machine Learning.",
+        generated_text="Microsoft Windows, Microsoft Windows và Microsoft Windows là hệ thống.",
+        stopped_by_eos=True,
+        avg_prob_pct=70.0,
+        apply_sft_template=True,
+        category="explanation",
+    )
+    score_focused = demo_app.score_generated_candidate(
+        prompt="Trình bày ngắn gọn về Machine Learning.",
+        generated_text="Machine Learning là phương pháp học từ dữ liệu để dự đoán kết quả.",
+        stopped_by_eos=True,
+        avg_prob_pct=70.0,
+        apply_sft_template=True,
+        category="explanation",
+    )
+    assert score_focused > score_stutter
+
+    # 2. Phạt chuyển đoạn Wikipedia (\n\n) & cụt câu trên nhánh continuation
+    score_wiki_jump = demo_app.score_generated_candidate(
+        prompt="Hà Nội là thủ đô của Việt Nam",
+        generated_text="có khí hậu nhiệt đới.\n\nNăm 2013 xuất hiện sự kiện khác",
+        stopped_by_eos=False,
+        avg_prob_pct=70.0,
+        apply_sft_template=False,
+        category="continuation",
+    )
+    score_crisp_cont = demo_app.score_generated_candidate(
+        prompt="Hà Nội là thủ đô của Việt Nam",
+        generated_text="nằm ở đồng bằng sông Hồng và có lịch sử lâu đời.",
+        stopped_by_eos=True,
+        avg_prob_pct=70.0,
+        apply_sft_template=False,
+        category="continuation",
+    )
+    assert score_crisp_cont > score_wiki_jump
+
+    # 3. Phạt nhại từ nghi vấn chưa trả lời ("bao nhiêu") trên nhánh SFT
+    score_echo_q = demo_app.score_generated_candidate(
+        prompt="Hôm nay là thứ Năm, vậy ngày mai là thứ mấy?",
+        generated_text="Hôm nay là ngày bao nhiêu trong tuần tiếp theo này?",
+        stopped_by_eos=True,
+        avg_prob_pct=70.0,
+        apply_sft_template=True,
+        category="reasoning",
+    )
+    score_direct_a = demo_app.score_generated_candidate(
+        prompt="Hôm nay là thứ Năm, vậy ngày mai là thứ mấy?",
+        generated_text="Ngày mai sẽ là ngày tiếp theo ngay sau thứ Năm trong tuần.",
+        stopped_by_eos=True,
+        avg_prob_pct=70.0,
+        apply_sft_template=True,
+        category="reasoning",
+    )
+    assert score_direct_a > score_echo_q
+
+    # 4. Phạt boilerplate "mở trình duyệt web" khi prompt không hỏi về web
+    p_advice = "Nêu 3 lời khuyên giúp sinh viên quản lý thời gian hiệu quả."
+    score_boilerplate = demo_app.score_generated_candidate(
+        prompt=p_advice,
+        generated_text="Hãy mở trình duyệt web của bạn để kiểm tra sinh viên mỗi ngày.",
+        stopped_by_eos=True,
+        avg_prob_pct=70.0,
+        apply_sft_template=True,
+        category="writing",
+    )
+    score_on_topic = demo_app.score_generated_candidate(
+        prompt=p_advice,
+        generated_text="Sinh viên nên lập kế hoạch học tập và phân bổ thời gian hợp lý.",
+        stopped_by_eos=True,
+        avg_prob_pct=70.0,
+        apply_sft_template=True,
+        category="writing",
+    )
+    assert score_on_topic > score_boilerplate
+
+    # 5. Thưởng đúng +8.0 điểm cho câu trả lời có cấu trúc danh sách / bước khi prompt yêu cầu
+    score_structured = demo_app.score_generated_candidate(
+        prompt=p_advice,
+        generated_text="Bước 1 là lập lịch học mỗi ngày để sinh viên quản lý thời gian tốt.",
+        stopped_by_eos=True,
+        avg_prob_pct=70.0,
+        apply_sft_template=True,
+        category="writing",
+    )
+    score_unstructured = demo_app.score_generated_candidate(
+        prompt=p_advice,
+        generated_text="Bước đầu là lập lịch học mỗi ngày để sinh viên quản lý thời gian tốt.",
+        stopped_by_eos=True,
+        avg_prob_pct=70.0,
+        apply_sft_template=True,
+        category="writing",
+    )
+    assert round(score_structured - score_unstructured, 4) == 8.0
+
+
+
+
 

@@ -1,0 +1,64 @@
+services:
+  api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+      target: runtime
+    ports:
+      - "${API_PORT:-8000}:8000"
+    environment:
+      MINIGPT_DEVICE: ${MINIGPT_DEVICE:-auto}
+      MINIGPT_HF_REPO: ${MINIGPT_HF_REPO:-bach11/mini-gpt-vi}
+      MINIGPT_ALLOW_LEGACY_PT: ${MINIGPT_ALLOW_LEGACY_PT:-true}
+      MINIGPT_MAX_CONCURRENCY: ${MINIGPT_MAX_CONCURRENCY:-2}
+      MINIGPT_SERVE_STATIC: "false"
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    volumes:
+      - hf_cache:/home/appuser/.cache/huggingface
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+      start_period: 20s
+
+  web:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.web
+      target: runtime
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  lab:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.lab
+      target: runtime
+    ports:
+      - "${LAB_PORT:-7860}:7860"
+    environment:
+      HF_HOME: /home/appuser/.cache/huggingface
+      MINIGPT_HF_REPO: ${MINIGPT_HF_REPO:-bach11/mini-gpt-vi}
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    volumes:
+      - hf_cache:/home/appuser/.cache/huggingface
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/', timeout=3).read()"]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 30s
+
+volumes:
+  hf_cache:

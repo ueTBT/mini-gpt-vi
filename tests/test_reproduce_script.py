@@ -105,7 +105,7 @@ def test_reproduce_script_bash_cli_and_data_gate(tmp_path: Path) -> None:
         errors="replace",
     )
     assert help_res.returncode == 0
-    for expected_mode in ("verify", "data", "baselines", "pretrain", "scaling", "ablation", "sft", "eval", "figures", "full", "demo", "--hf-repo"):
+    for expected_mode in ("verify", "data", "baselines", "pretrain", "scaling", "ablation", "sft", "eval", "figures", "full", "demo", "serve", "--hf-repo", "--extended-scaling"):
         assert expected_mode in help_res.stdout
 
     dry_demo_hf = subprocess.run(
@@ -130,6 +130,57 @@ def test_reproduce_script_bash_cli_and_data_gate(tmp_path: Path) -> None:
     assert dry_demo_hf.returncode == 0, dry_demo_hf.stderr
     assert "--hf-repo bach11/mini-gpt-vi" in dry_demo_hf.stdout
     assert "app.py" in dry_demo_hf.stdout
+
+    dry_serve = subprocess.run(
+        [
+            str(bash_exe),
+            str(SCRIPT_PATH),
+            "--mode",
+            "serve",
+            "--port",
+            "8085",
+            "--print-only",
+            "--python",
+            sys.executable,
+        ],
+        check=False,
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert dry_serve.returncode == 0, dry_serve.stderr
+    assert "uvicorn serving.api:app" in dry_serve.stdout
+    assert "--port 8085" in dry_serve.stdout
+
+    ext_data_dir = tmp_path / "ext_data"
+    ext_data_dir.mkdir()
+    for fname in ("train.bin", "val.bin", "test.bin", "tokenizer.json"):
+        (ext_data_dir / fname).write_bytes(b"")
+    dry_ext_scaling = subprocess.run(
+        [
+            str(bash_exe),
+            str(SCRIPT_PATH),
+            "--mode",
+            "scaling",
+            "--extended-scaling",
+            "--data-dir",
+            ext_data_dir.as_posix(),
+            "--print-only",
+            "--python",
+            sys.executable,
+        ],
+        check=False,
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    assert dry_ext_scaling.returncode == 0, dry_ext_scaling.stderr
+    for cfg in ("configs/gpt_1_3m.yaml", "configs/gpt_14m.yaml", "configs/gpt_46m.yaml"):
+        assert cfg in dry_ext_scaling.stdout, f"Thiếu {cfg} trong --extended-scaling"
 
     dry_full = subprocess.run(
         [

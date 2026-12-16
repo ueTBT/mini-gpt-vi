@@ -1,0 +1,13 @@
+# Cấu hình Mini-GPT ~1.3M tham số (mốc Scaling Law mở rộng 1.3M)
+model_name: gpt-1.3m
+scaling_point: 1.3M
+is_main_model: false
+description: Cấu hình Mini-GPT siêu nhỏ (~1.26M tham số duy nhất; ~197K backbone) mở rộng đầu dưới cho thực nghiệm Scaling Law.
+
+vocab_size: 16384
+block_size: 256
+n_layer: 4
+n_head: 2
+n_embd: 64
+dropout: 0.1
+bias: false

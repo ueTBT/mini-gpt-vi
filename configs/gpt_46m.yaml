@@ -1,0 +1,13 @@
+# Cấu hình Mini-GPT ~46M tham số (mốc Scaling Law mở rộng 46M)
+model_name: gpt-46m
+scaling_point: 46M
+is_main_model: false
+description: Cấu hình Mini-GPT cỡ lớn (~46.28M tham số duy nhất; ~37.76M backbone) mở rộng đầu trên cho thực nghiệm Scaling Law.
+
+vocab_size: 16384
+block_size: 256
+n_layer: 12
+n_head: 8
+n_embd: 512
+dropout: 0.1
+bias: false
