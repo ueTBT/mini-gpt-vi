@@ -1,0 +1,1767 @@
+{
+  "components": {
+    "schemas": {
+      "AttentionHeadStat": {
+        "description": "Chỉ số chuyên môn hóa định lượng của một attention head.",
+        "properties": {
+          "bos_anchor_score": {
+            "title": "Bos Anchor Score",
+            "type": "number"
+          },
+          "entropy": {
+            "title": "Entropy",
+            "type": "number"
+          },
+          "head": {
+            "title": "Head",
+            "type": "integer"
+          },
+          "layer": {
+            "title": "Layer",
+            "type": "integer"
+          },
+          "long_range_score": {
+            "title": "Long Range Score",
+            "type": "number"
+          },
+          "prev_token_score": {
+            "title": "Prev Token Score",
+            "type": "number"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "self_token_score": {
+            "title": "Self Token Score",
+            "type": "number"
+          }
+        },
+        "required": [
+          "layer",
+          "head",
+          "entropy",
+          "prev_token_score",
+          "self_token_score",
+          "bos_anchor_score",
+          "long_range_score"
+        ],
+        "title": "AttentionHeadStat",
+        "type": "object"
+      },
+      "AttentionInspectRequest": {
+        "description": "Yêu cầu trích xuất bản đồ trọng số Self-Attention tại ``POST /v1/inspect/attention``.",
+        "properties": {
+          "apply_sft_template": {
+            "default": false,
+            "title": "Apply Sft Template",
+            "type": "boolean"
+          },
+          "head": {
+            "anyOf": [
+              {
+                "maximum": 64.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head"
+          },
+          "layer": {
+            "anyOf": [
+              {
+                "maximum": 64.0,
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Layer"
+          },
+          "model": {
+            "default": "mini-gpt-vi-sft",
+            "title": "Model",
+            "type": "string"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 4096,
+            "title": "Text",
+            "type": "string"
+          },
+          "token_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 256,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Ids"
+          }
+        },
+        "title": "AttentionInspectRequest",
+        "type": "object"
+      },
+      "AttentionInspectResponse": {
+        "description": "Phản hồi chứa ma trận attention ``(T, T)`` và thống kê các head.",
+        "properties": {
+          "head_stats": {
+            "items": {
+              "$ref": "#/components/schemas/AttentionHeadStat"
+            },
+            "title": "Head Stats",
+            "type": "array"
+          },
+          "matrix": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "title": "Matrix",
+            "type": "array"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "n_head": {
+            "title": "N Head",
+            "type": "integer"
+          },
+          "n_layer": {
+            "title": "N Layer",
+            "type": "integer"
+          },
+          "representative_heads": {
+            "items": {
+              "$ref": "#/components/schemas/AttentionHeadStat"
+            },
+            "title": "Representative Heads",
+            "type": "array"
+          },
+          "selected_head": {
+            "title": "Selected Head",
+            "type": "integer"
+          },
+          "selected_layer": {
+            "title": "Selected Layer",
+            "type": "integer"
+          },
+          "token_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Token Ids",
+            "type": "array"
+          },
+          "token_labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Token Labels",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model",
+          "n_layer",
+          "n_head",
+          "selected_layer",
+          "selected_head",
+          "token_ids",
+          "token_labels",
+          "matrix",
+          "representative_heads",
+          "head_stats"
+        ],
+        "title": "AttentionInspectResponse",
+        "type": "object"
+      },
+      "AutoTuneInfo": {
+        "description": "Thông tin bộ tham số Auto-Tune đã áp dụng.",
+        "properties": {
+          "block_prompt_ngrams": {
+            "title": "Block Prompt Ngrams",
+            "type": "boolean"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "max_tokens": {
+            "title": "Max Tokens",
+            "type": "integer"
+          },
+          "min_p": {
+            "title": "Min P",
+            "type": "number"
+          },
+          "no_repeat_ngram_size": {
+            "title": "No Repeat Ngram Size",
+            "type": "integer"
+          },
+          "penalize_prompt": {
+            "title": "Penalize Prompt",
+            "type": "boolean"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "recommended_mode": {
+            "title": "Recommended Mode",
+            "type": "string"
+          },
+          "repetition_penalty": {
+            "title": "Repetition Penalty",
+            "type": "number"
+          },
+          "temperature": {
+            "title": "Temperature",
+            "type": "number"
+          },
+          "top_k": {
+            "title": "Top K",
+            "type": "integer"
+          },
+          "top_p": {
+            "title": "Top P",
+            "type": "number"
+          }
+        },
+        "required": [
+          "category",
+          "label",
+          "reason",
+          "recommended_mode",
+          "temperature",
+          "top_k",
+          "top_p",
+          "min_p",
+          "repetition_penalty",
+          "no_repeat_ngram_size",
+          "max_tokens",
+          "penalize_prompt",
+          "block_prompt_ngrams"
+        ],
+        "title": "AutoTuneInfo",
+        "type": "object"
+      },
+      "AutoTuneRequest": {
+        "description": "Yêu cầu gợi ý tham số giải mã tự động theo ngữ nghĩa câu prompt.",
+        "properties": {
+          "mode": {
+            "default": "auto",
+            "enum": [
+              "auto",
+              "chat",
+              "completion"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "prompt": {
+            "default": "",
+            "maxLength": 8192,
+            "title": "Prompt",
+            "type": "string"
+          }
+        },
+        "title": "AutoTuneRequest",
+        "type": "object"
+      },
+      "BestOfWinnerInfo": {
+        "description": "Thông tin nhánh chiến thắng khi bật ``best_of > 1``.",
+        "properties": {
+          "candidate_index": {
+            "title": "Candidate Index",
+            "type": "integer"
+          },
+          "score": {
+            "title": "Score",
+            "type": "number"
+          },
+          "temperature": {
+            "title": "Temperature",
+            "type": "number"
+          },
+          "total_candidates": {
+            "title": "Total Candidates",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "candidate_index",
+          "total_candidates",
+          "temperature",
+          "score"
+        ],
+        "title": "BestOfWinnerInfo",
+        "type": "object"
+      },
+      "ChatCompletionChoice": {
+        "description": "Một lựa chọn phản hồi trong ``ChatCompletionResponse``.",
+        "properties": {
+          "finish_reason": {
+            "enum": [
+              "stop",
+              "length",
+              "cancelled"
+            ],
+            "title": "Finish Reason",
+            "type": "string"
+          },
+          "index": {
+            "default": 0,
+            "title": "Index",
+            "type": "integer"
+          },
+          "message": {
+            "$ref": "#/components/schemas/ChatMessage"
+          }
+        },
+        "required": [
+          "message",
+          "finish_reason"
+        ],
+        "title": "ChatCompletionChoice",
+        "type": "object"
+      },
+      "ChatCompletionChunk": {
+        "description": "Payload SSE chunk phát về khi ``stream=True``.",
+        "properties": {
+          "auto_tune": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutoTuneInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/ChatCompletionChunkChoice"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "object": {
+            "const": "chat.completion.chunk",
+            "default": "chat.completion.chunk",
+            "title": "Object",
+            "type": "string"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageStats"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "id",
+          "created",
+          "model",
+          "choices"
+        ],
+        "title": "ChatCompletionChunk",
+        "type": "object"
+      },
+      "ChatCompletionChunkChoice": {
+        "description": "Choice của một SSE chunk kiểu OpenAI.",
+        "properties": {
+          "delta": {
+            "$ref": "#/components/schemas/ChatCompletionChunkDelta"
+          },
+          "finish_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "stop",
+                  "length",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Finish Reason"
+          },
+          "index": {
+            "default": 0,
+            "title": "Index",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "delta"
+        ],
+        "title": "ChatCompletionChunkChoice",
+        "type": "object"
+      },
+      "ChatCompletionChunkDelta": {
+        "description": "Phần văn bản tăng thêm trong mỗi SSE chunk.",
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Content"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "const": "assistant",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Role"
+          },
+          "token_info": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TokenStepInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "title": "ChatCompletionChunkDelta",
+        "type": "object"
+      },
+      "ChatCompletionRequest": {
+        "description": "Yêu cầu hoàn thành hội thoại tương thích chuẩn OpenAI tại ``POST /v1/chat/completions``.",
+        "properties": {
+          "auto_tune": {
+            "default": false,
+            "title": "Auto Tune",
+            "type": "boolean"
+          },
+          "best_of": {
+            "default": 1,
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "title": "Best Of",
+            "type": "integer"
+          },
+          "max_tokens": {
+            "default": 128,
+            "maximum": 256.0,
+            "minimum": 1.0,
+            "title": "Max Tokens",
+            "type": "integer"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ChatMessage"
+            },
+            "maxItems": 64,
+            "minItems": 1,
+            "title": "Messages",
+            "type": "array"
+          },
+          "min_p": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min P"
+          },
+          "model": {
+            "default": "mini-gpt-vi-sft",
+            "title": "Model",
+            "type": "string"
+          },
+          "no_repeat_ngram_size": {
+            "default": 3,
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "No Repeat Ngram Size",
+            "type": "integer"
+          },
+          "penalize_prompt": {
+            "default": false,
+            "title": "Penalize Prompt",
+            "type": "boolean"
+          },
+          "prefix_token_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 2048,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefix Token Ids"
+          },
+          "repetition_penalty": {
+            "default": 1.2,
+            "exclusiveMinimum": 0.0,
+            "maximum": 5.0,
+            "title": "Repetition Penalty",
+            "type": "number"
+          },
+          "return_token_probs": {
+            "default": false,
+            "title": "Return Token Probs",
+            "type": "boolean"
+          },
+          "stream": {
+            "default": false,
+            "title": "Stream",
+            "type": "boolean"
+          },
+          "temperature": {
+            "default": 0.7,
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Temperature",
+            "type": "number"
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "maximum": 2000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 40,
+            "title": "Top K"
+          },
+          "top_logprobs": {
+            "default": 5,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Top Logprobs",
+            "type": "integer"
+          },
+          "top_p": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 0.9,
+            "title": "Top P"
+          },
+          "use_cache": {
+            "default": true,
+            "title": "Use Cache",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "title": "ChatCompletionRequest",
+        "type": "object"
+      },
+      "ChatCompletionResponse": {
+        "description": "Phản hồi không streaming của ``POST /v1/chat/completions``.",
+        "properties": {
+          "auto_tune": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutoTuneInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/ChatCompletionChoice"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "object": {
+            "const": "chat.completion",
+            "default": "chat.completion",
+            "title": "Object",
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UsageStats"
+          }
+        },
+        "required": [
+          "id",
+          "created",
+          "model",
+          "choices",
+          "usage"
+        ],
+        "title": "ChatCompletionResponse",
+        "type": "object"
+      },
+      "ChatMessage": {
+        "description": "Một lượt tin nhắn trong hội thoại.",
+        "properties": {
+          "content": {
+            "maxLength": 8192,
+            "title": "Content",
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "system",
+              "user",
+              "assistant"
+            ],
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "content"
+        ],
+        "title": "ChatMessage",
+        "type": "object"
+      },
+      "GenerateRequest": {
+        "description": "Yêu cầu sinh văn bản tiếp nối tại ``POST /v1/generate``.",
+        "properties": {
+          "auto_tune": {
+            "default": false,
+            "title": "Auto Tune",
+            "type": "boolean"
+          },
+          "best_of": {
+            "default": 1,
+            "maximum": 4.0,
+            "minimum": 1.0,
+            "title": "Best Of",
+            "type": "integer"
+          },
+          "block_prompt_ngrams": {
+            "default": true,
+            "title": "Block Prompt Ngrams",
+            "type": "boolean"
+          },
+          "max_new_tokens": {
+            "default": 128,
+            "maximum": 256.0,
+            "minimum": 1.0,
+            "title": "Max New Tokens",
+            "type": "integer"
+          },
+          "min_p": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min P"
+          },
+          "model": {
+            "default": "mini-gpt-vi-pretrain",
+            "title": "Model",
+            "type": "string"
+          },
+          "no_repeat_ngram_size": {
+            "default": 3,
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "No Repeat Ngram Size",
+            "type": "integer"
+          },
+          "penalize_prompt": {
+            "default": false,
+            "title": "Penalize Prompt",
+            "type": "boolean"
+          },
+          "prefix_token_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 2048,
+                "minItems": 1,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefix Token Ids"
+          },
+          "prompt": {
+            "default": "",
+            "maxLength": 8192,
+            "title": "Prompt",
+            "type": "string"
+          },
+          "repetition_penalty": {
+            "default": 1.2,
+            "exclusiveMinimum": 0.0,
+            "maximum": 5.0,
+            "title": "Repetition Penalty",
+            "type": "number"
+          },
+          "return_token_probs": {
+            "default": false,
+            "title": "Return Token Probs",
+            "type": "boolean"
+          },
+          "stream": {
+            "default": false,
+            "title": "Stream",
+            "type": "boolean"
+          },
+          "temperature": {
+            "default": 0.8,
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Temperature",
+            "type": "number"
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "maximum": 2000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 40,
+            "title": "Top K"
+          },
+          "top_logprobs": {
+            "default": 5,
+            "maximum": 10.0,
+            "minimum": 1.0,
+            "title": "Top Logprobs",
+            "type": "integer"
+          },
+          "top_p": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 0.9,
+            "title": "Top P"
+          },
+          "use_cache": {
+            "default": true,
+            "title": "Use Cache",
+            "type": "boolean"
+          }
+        },
+        "title": "GenerateRequest",
+        "type": "object"
+      },
+      "GenerateResponse": {
+        "description": "Phản hồi không streaming của ``POST /v1/generate``.",
+        "properties": {
+          "auto_tune": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutoTuneInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "finish_reason": {
+            "enum": [
+              "stop",
+              "length",
+              "cancelled"
+            ],
+            "title": "Finish Reason",
+            "type": "string"
+          },
+          "generated_text": {
+            "title": "Generated Text",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "object": {
+            "const": "text_completion",
+            "default": "text_completion",
+            "title": "Object",
+            "type": "string"
+          },
+          "prompt": {
+            "title": "Prompt",
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/UsageStats"
+          }
+        },
+        "required": [
+          "id",
+          "created",
+          "model",
+          "prompt",
+          "generated_text",
+          "finish_reason",
+          "usage"
+        ],
+        "title": "GenerateResponse",
+        "type": "object"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HealthResponse": {
+        "description": "Phản hồi kiểm tra sức khỏe dịch vụ và danh sách mô hình đã sẵn sàng.",
+        "properties": {
+          "device": {
+            "title": "Device",
+            "type": "string"
+          },
+          "models_loaded": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models Loaded",
+            "type": "array"
+          },
+          "status": {
+            "const": "ok",
+            "default": "ok",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "models_loaded"
+        ],
+        "title": "HealthResponse",
+        "type": "object"
+      },
+      "ModelCard": {
+        "description": "Thông tin mô tả một mô hình được phục vụ.",
+        "properties": {
+          "arch": {
+            "title": "Arch",
+            "type": "string"
+          },
+          "block_size": {
+            "title": "Block Size",
+            "type": "integer"
+          },
+          "description": {
+            "default": "",
+            "title": "Description",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "mode": {
+            "enum": [
+              "chat",
+              "completion"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "n_embd": {
+            "title": "N Embd",
+            "type": "integer"
+          },
+          "n_head": {
+            "title": "N Head",
+            "type": "integer"
+          },
+          "n_layer": {
+            "title": "N Layer",
+            "type": "integer"
+          },
+          "n_params": {
+            "title": "N Params",
+            "type": "integer"
+          },
+          "object": {
+            "const": "model",
+            "default": "model",
+            "title": "Object",
+            "type": "string"
+          },
+          "vocab_size": {
+            "title": "Vocab Size",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "mode",
+          "arch",
+          "block_size",
+          "vocab_size",
+          "n_layer",
+          "n_head",
+          "n_embd",
+          "n_params"
+        ],
+        "title": "ModelCard",
+        "type": "object"
+      },
+      "ModelListResponse": {
+        "description": "Danh sách mô hình khả dụng tại ``GET /v1/models``.",
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ModelCard"
+            },
+            "title": "Data",
+            "type": "array"
+          },
+          "object": {
+            "const": "list",
+            "default": "list",
+            "title": "Object",
+            "type": "string"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ModelListResponse",
+        "type": "object"
+      },
+      "NextTokenItem": {
+        "description": "Một token ứng viên kèm xác suất softmax sau lọc.",
+        "properties": {
+          "is_eos": {
+            "default": false,
+            "title": "Is Eos",
+            "type": "boolean"
+          },
+          "probability": {
+            "title": "Probability",
+            "type": "number"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "token_id": {
+            "title": "Token Id",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "token_id",
+          "token",
+          "probability"
+        ],
+        "title": "NextTokenItem",
+        "type": "object"
+      },
+      "NextTokenRequest": {
+        "description": "Yêu cầu soi Top-N token ứng viên tiếp theo & ghép từng bước.",
+        "properties": {
+          "append_token_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Append Token Id"
+          },
+          "apply_sft_template": {
+            "default": false,
+            "title": "Apply Sft Template",
+            "type": "boolean"
+          },
+          "min_p": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min P"
+          },
+          "model": {
+            "default": "mini-gpt-vi-sft",
+            "title": "Model",
+            "type": "string"
+          },
+          "no_repeat_ngram_size": {
+            "default": 3,
+            "maximum": 10.0,
+            "minimum": 0.0,
+            "title": "No Repeat Ngram Size",
+            "type": "integer"
+          },
+          "penalize_prompt": {
+            "default": false,
+            "title": "Penalize Prompt",
+            "type": "boolean"
+          },
+          "prompt_len": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Len"
+          },
+          "repetition_penalty": {
+            "default": 1.2,
+            "exclusiveMinimum": 0.0,
+            "maximum": 5.0,
+            "title": "Repetition Penalty",
+            "type": "number"
+          },
+          "temperature": {
+            "default": 0.8,
+            "maximum": 2.0,
+            "minimum": 0.0,
+            "title": "Temperature",
+            "type": "number"
+          },
+          "text": {
+            "default": "",
+            "maxLength": 4096,
+            "title": "Text",
+            "type": "string"
+          },
+          "token_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Ids"
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "maximum": 2000.0,
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 40,
+            "title": "Top K"
+          },
+          "top_n": {
+            "default": 10,
+            "maximum": 25.0,
+            "minimum": 1.0,
+            "title": "Top N",
+            "type": "integer"
+          },
+          "top_p": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "maximum": 1.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": 0.9,
+            "title": "Top P"
+          }
+        },
+        "title": "NextTokenRequest",
+        "type": "object"
+      },
+      "NextTokenResponse": {
+        "description": "Danh sách Top-N token tiếp theo & trạng thái chuỗi tại ``POST /v1/inspect/next-tokens``.",
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/NextTokenItem"
+            },
+            "title": "Candidates",
+            "type": "array"
+          },
+          "decoded_text": {
+            "title": "Decoded Text",
+            "type": "string"
+          },
+          "generated_text": {
+            "title": "Generated Text",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "prompt_len": {
+            "title": "Prompt Len",
+            "type": "integer"
+          },
+          "prompt_tokens": {
+            "title": "Prompt Tokens",
+            "type": "integer"
+          },
+          "stopped_by_eos": {
+            "default": false,
+            "title": "Stopped By Eos",
+            "type": "boolean"
+          },
+          "token_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Token Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "model",
+          "prompt_tokens",
+          "prompt_len",
+          "token_ids",
+          "decoded_text",
+          "generated_text",
+          "candidates"
+        ],
+        "title": "NextTokenResponse",
+        "type": "object"
+      },
+      "TextCompletionChunk": {
+        "description": "Payload SSE chunk phát về từ ``POST /v1/generate`` khi ``stream=True``.",
+        "properties": {
+          "auto_tune": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AutoTuneInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "created": {
+            "title": "Created",
+            "type": "integer"
+          },
+          "finish_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "stop",
+                  "length",
+                  "cancelled"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Finish Reason"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "object": {
+            "const": "text_completion.chunk",
+            "default": "text_completion.chunk",
+            "title": "Object",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "token_info": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TokenStepInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageStats"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          }
+        },
+        "required": [
+          "id",
+          "created",
+          "model",
+          "text"
+        ],
+        "title": "TextCompletionChunk",
+        "type": "object"
+      },
+      "TokenStepInfo": {
+        "description": "Thông tin xác suất Top-N kèm theo cho một token vừa sinh trong luồng SSE.",
+        "properties": {
+          "probability": {
+            "title": "Probability",
+            "type": "number"
+          },
+          "token": {
+            "title": "Token",
+            "type": "string"
+          },
+          "token_id": {
+            "title": "Token Id",
+            "type": "integer"
+          },
+          "top_candidates": {
+            "items": {
+              "$ref": "#/components/schemas/NextTokenItem"
+            },
+            "title": "Top Candidates",
+            "type": "array"
+          }
+        },
+        "required": [
+          "token_id",
+          "token",
+          "probability"
+        ],
+        "title": "TokenStepInfo",
+        "type": "object"
+      },
+      "UsageStats": {
+        "description": "Thống kê số token vào/ra và hiệu năng của một lượt suy luận.",
+        "properties": {
+          "best_of_winner": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BestOfWinnerInfo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
+          "completion_tokens": {
+            "title": "Completion Tokens",
+            "type": "integer"
+          },
+          "elapsed_sec": {
+            "default": 0.0,
+            "title": "Elapsed Sec",
+            "type": "number"
+          },
+          "prompt_token_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Prompt Token Ids"
+          },
+          "prompt_tokens": {
+            "title": "Prompt Tokens",
+            "type": "integer"
+          },
+          "prompt_truncated": {
+            "default": false,
+            "title": "Prompt Truncated",
+            "type": "boolean"
+          },
+          "tokens_per_sec": {
+            "default": 0.0,
+            "title": "Tokens Per Sec",
+            "type": "number"
+          },
+          "total_tokens": {
+            "title": "Total Tokens",
+            "type": "integer"
+          },
+          "ttft_sec": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ttft Sec"
+          }
+        },
+        "required": [
+          "prompt_tokens",
+          "completion_tokens",
+          "total_tokens"
+        ],
+        "title": "UsageStats",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    }
+  },
+  "info": {
+    "description": "API suy luận Streaming SSE (tương thích OpenAI) cho Mini-GPT Tiếng Việt.",
+    "title": "Mini-GPT Tiếng Việt API",
+    "version": "2.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Health",
+        "tags": [
+          "system"
+        ]
+      }
+    },
+    "/v1/autotune": {
+      "post": {
+        "operationId": "recommend_autotune_endpoint_v1_autotune_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AutoTuneRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AutoTuneInfo"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Recommend Autotune Endpoint",
+        "tags": [
+          "inference"
+        ]
+      }
+    },
+    "/v1/chat/completions": {
+      "post": {
+        "operationId": "chat_completions_v1_chat_completions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatCompletionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Chat Completions",
+        "tags": [
+          "inference"
+        ]
+      }
+    },
+    "/v1/generate": {
+      "post": {
+        "operationId": "generate_text_v1_generate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GenerateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Generate Text",
+        "tags": [
+          "inference"
+        ]
+      }
+    },
+    "/v1/inspect/attention": {
+      "post": {
+        "operationId": "inspect_attention_endpoint_v1_inspect_attention_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttentionInspectRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionInspectResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Inspect Attention Endpoint",
+        "tags": [
+          "inspection"
+        ]
+      }
+    },
+    "/v1/inspect/next-tokens": {
+      "post": {
+        "operationId": "inspect_next_tokens_v1_inspect_next_tokens_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NextTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NextTokenResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Inspect Next Tokens",
+        "tags": [
+          "inspection"
+        ]
+      }
+    },
+    "/v1/models": {
+      "get": {
+        "operationId": "list_models_v1_models_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Models",
+        "tags": [
+          "models"
+        ]
+      }
+    }
+  }
+}

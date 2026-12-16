@@ -5,13 +5,13 @@
 .venv
 __pycache__
 *.py[cod]
+web/node_modules
+web/dist
 data/
 checkpoints/
 outputs/
-results/
 notebooks/
 report/
-tests/
 *.bin
 *.pt
 *.pth

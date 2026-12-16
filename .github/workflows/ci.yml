@@ -16,21 +16,37 @@ jobs:
         with:
           python-version: "3.11"
 
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "web/package-lock.json"
+
       - name: Install CPU dependencies
         run: |
           python -m pip install --upgrade pip
           pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.1.0"
-          pip install -e ".[demo,dev,serving]"
+          pip install -e ".[demo,dev,serving,quant]"
 
       - name: Ruff lint (Role B + serving)
         run: |
-          ruff check app.py src/models/gpt.py src/train/train_lm.py src/train/sample_grid.py serving tests/test_gpt.py tests/test_checkpoint.py tests/test_sampling.py tests/test_app.py tests/test_reproduce_script.py tests/test_v2_system.py
+          ruff check app.py scripts/benchmark_serving.py scripts/quantize_int8.py scripts/summarize_gd3_runs.py scripts/eval_gd5_triggers.py src/models/gpt.py src/train/train_lm.py src/train/sample_grid.py src/train/muon.py src/train/orpo.py serving tests/test_gpt.py tests/test_checkpoint.py tests/test_sampling.py tests/test_app.py tests/test_reproduce_script.py tests/test_v2_system.py tests/test_serving_resilience.py tests/test_inference_optimization.py tests/test_gd3_modeling.py tests/test_gd4_backend.py tests/test_gd5_microbatch.py
+
+      - name: OpenAPI drift check & Frontend CI (TypeScript + Vite + Preact + Vitest)
+        run: |
+          python -m serving.export_openapi --check web/openapi.json
+          npm --prefix web ci
+          npm --prefix web run typecheck
+          npm --prefix web run check:openapi
+          npm --prefix web test
+          npm --prefix web run build
+          node --check web/public/dashboard.js
 
       - name: Pytest suite (CPU)
         run: |
           pytest -q
 
-      - name: Validate Compose & Web JS syntax
+      - name: Validate Compose configs
         run: |
-          node --check web/app.js
           docker compose config --quiet
+          docker compose -f compose.yaml -f compose.gpu.yaml config --quiet

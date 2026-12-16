@@ -242,5 +242,6 @@ results/
 # Chặn log huấn luyện cục bộ
 wandb/
 runs/
+node_modules/
 
 .vscode/

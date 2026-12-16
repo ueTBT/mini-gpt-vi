@@ -1,15 +1,49 @@
 services:
+  model-init:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+      target: runtime
+    command: ["python", "-m", "serving.docker_tasks", "init-models"]
+    environment:
+      HF_HOME: /home/appuser/.cache/huggingface
+      MINIGPT_HF_REPO: ${MINIGPT_HF_REPO:-bach11/mini-gpt-vi}
+      MINIGPT_MODELS_DIR: /app/checkpoints
+      FORCE_EXPORT: ${FORCE_EXPORT:-false}
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    volumes:
+      - hf_cache:/home/appuser/.cache/huggingface
+      - models_data:/app/checkpoints
+    restart: "no"
+
+  verify:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.verify
+      target: runtime
+    environment:
+      MINIGPT_VERIFY_OUT: /verify_out
+      FORCE_VERIFY: ${FORCE_VERIFY:-false}
+    volumes:
+      - verify_data:/verify_out
+    restart: "no"
+
   api:
     build:
       context: .
       dockerfile: docker/Dockerfile.api
       target: runtime
+    depends_on:
+      model-init:
+        condition: service_completed_successfully
     ports:
       - "${API_PORT:-8000}:8000"
     environment:
       MINIGPT_DEVICE: ${MINIGPT_DEVICE:-auto}
       MINIGPT_HF_REPO: ${MINIGPT_HF_REPO:-bach11/mini-gpt-vi}
-      MINIGPT_ALLOW_LEGACY_PT: ${MINIGPT_ALLOW_LEGACY_PT:-true}
+      MINIGPT_ALLOW_LEGACY_PT: ${MINIGPT_ALLOW_LEGACY_PT:-false}
       MINIGPT_MAX_CONCURRENCY: ${MINIGPT_MAX_CONCURRENCY:-2}
       MINIGPT_SERVE_STATIC: "false"
     dns:
@@ -17,6 +51,7 @@ services:
       - 1.1.1.1
     volumes:
       - hf_cache:/home/appuser/.cache/huggingface
+      - models_data:/app/checkpoints:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3).read()"]
@@ -25,23 +60,14 @@ services:
       retries: 15
       start_period: 20s
 
-  web:
-    build:
-      context: .
-      dockerfile: docker/Dockerfile.web
-      target: runtime
-    ports:
-      - "${WEB_PORT:-8080}:8080"
-    depends_on:
-      api:
-        condition: service_healthy
-    restart: unless-stopped
-
   lab:
     build:
       context: .
       dockerfile: docker/Dockerfile.lab
       target: runtime
+    depends_on:
+      model-init:
+        condition: service_completed_successfully
     ports:
       - "${LAB_PORT:-7860}:7860"
     environment:
@@ -60,5 +86,31 @@ services:
       retries: 15
       start_period: 30s
 
+  web:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.web
+      target: runtime
+    depends_on:
+      api:
+        condition: service_healthy
+      lab:
+        condition: service_healthy
+      verify:
+        condition: service_completed_successfully
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    volumes:
+      - verify_data:/usr/share/nginx/verify:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/nginx-health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
 volumes:
   hf_cache:
+  models_data:
+  verify_data:

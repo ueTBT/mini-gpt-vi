@@ -1,0 +1,22 @@
+# Mở rộng kiến trúc v2 (GĐ3.4) — GPT-20M Modern với GQA (n_kv_heads=2) + QK-Norm
+# Khuyến nghị dùng để train mới ở mốc 20M–46M khi cần giảm 3x dung lượng KV-Cache ở block_size=512.
+model_name: gpt-20m-modern-gqa-qknorm
+scaling_point: 20M
+arch: modern
+description: Cấu hình mở rộng opt-in với GQA 3:1 (n_head=6, n_kv_heads=2) và QK-Norm (RMSNorm per-head).
+
+vocab_size: 16384
+block_size: 512
+n_layer: 8
+n_head: 6
+n_kv_heads: 2
+qk_norm: true
+n_embd: 384
+ffn_hidden_size: 1024
+rope_theta: 10000.0
+dropout: 0.1
+bias: false
+norm_style: pre
+tie_weights: true
+scale_residual_init: true
+use_sdpa: true

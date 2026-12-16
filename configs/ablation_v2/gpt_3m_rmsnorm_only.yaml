@@ -1,0 +1,18 @@
+# Ablation v2 (GĐ3.2) — Classic GPT-3M chỉ thay LayerNorm -> RMSNorm
+model_name: gpt-3m-rmsnorm-only
+scaling_point: 3M
+arch: classic
+norm_type: rms
+description: Biến thể ablation 3M chỉ bật RMSNorm (giữ Learned PE + GELU) để tách đóng góp riêng lẻ.
+
+vocab_size: 16384
+block_size: 256
+n_layer: 4
+n_head: 4
+n_embd: 128
+dropout: 0.1
+bias: false
+norm_style: pre
+tie_weights: true
+scale_residual_init: true
+use_sdpa: true

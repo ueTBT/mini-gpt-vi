@@ -1,0 +1,19 @@
+# Ablation v2 (GĐ3.2) — Mô hình chuẩn Modern GPT-3M (RMSNorm + RoPE + SwiGLU)
+model_name: gpt-3m-modern
+scaling_point: 3M
+arch: modern
+description: Biến thể đầy đủ v2 ở mốc 3M (RMSNorm + RoPE + SwiGLU) cho ablation đa seed trên Kaggle T4.
+
+vocab_size: 16384
+block_size: 256
+n_layer: 4
+n_head: 4
+n_embd: 128
+ffn_hidden_size: 320
+rope_theta: 10000.0
+dropout: 0.1
+bias: false
+norm_style: pre
+tie_weights: true
+scale_residual_init: true
+use_sdpa: true

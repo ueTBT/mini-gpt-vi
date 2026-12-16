@@ -1120,6 +1120,30 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Xuất mô hình tốt nhất sang out_dir/export_best (model.safetensors + config.json).",
     )
+    parser.add_argument(
+        "--optimizer",
+        type=str,
+        choices=("adamw", "muon"),
+        default="adamw",
+        help="Chọn optimizer huấn luyện ('adamw' mặc định hoặc 'muon' cho ma trận 2D tầng ẩn).",
+    )
+    parser.add_argument(
+        "--muon_lr",
+        type=float,
+        default=0.02,
+        help="Learning rate cực đại cho các ma trận 2D tầng ẩn khi dùng --optimizer muon.",
+    )
+    parser.add_argument(
+        "--muon_momentum",
+        type=float,
+        default=0.95,
+        help="Hệ số động lượng Nesterov cho Muon.",
+    )
+    parser.add_argument(
+        "--reset_scheduler_on_resume",
+        action="store_true",
+        help="Bắt đầu lại lịch Warmup + Cosine từ step hiện tại khi resume (ví dụ chạy tiếp epoch 3).",
+    )
 
     args = parser.parse_args(argv)
 
@@ -1134,8 +1158,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         parser.error("--preload_ram_max_mb phải >= 0.")
     if args.bootstrap_resamples < 0:
         parser.error("--bootstrap_resamples phải >= 0.")
-    if args.lr <= 0.0 or args.weight_decay < 0.0 or args.grad_clip <= 0.0:
-        parser.error("lr và grad_clip phải > 0; weight_decay phải >= 0.")
+    if args.lr <= 0.0 or args.muon_lr <= 0.0 or args.weight_decay < 0.0 or args.grad_clip <= 0.0:
+        parser.error("lr, muon_lr và grad_clip phải > 0; weight_decay phải >= 0.")
     if args.min_lr < 0.0:
         args.min_lr = 0.1 * args.lr
     if args.warmup_steps < 0:
@@ -1359,13 +1383,25 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
         hardware_label = _resolve_hardware_label(ctx)
         amp_enabled = bool(args.amp and ctx.device.type == "cuda")
 
-        optimizer = configure_optimizer(
-            raw_model,
-            lr=args.lr,
-            weight_decay=args.weight_decay,
-            betas=(args.beta1, args.beta2),
-            device_type=ctx.device.type,
-        )
+        if args.optimizer == "muon":
+            from src.train.muon import configure_muon_optimizer
+
+            optimizer: torch.optim.Optimizer = configure_muon_optimizer(
+                raw_model,
+                lr=args.lr,
+                muon_lr=args.muon_lr,
+                weight_decay=args.weight_decay,
+                betas=(args.beta1, args.beta2),
+                momentum=args.muon_momentum,
+            )
+        else:
+            optimizer = configure_optimizer(
+                raw_model,
+                lr=args.lr,
+                weight_decay=args.weight_decay,
+                betas=(args.beta1, args.beta2),
+                device_type=ctx.device.type,
+            )
         scaler = _make_grad_scaler(enabled=amp_enabled)
 
         start_step = 0
@@ -1470,7 +1506,9 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                 "n_params": n_params,
                 "n_params_non_wpe": n_params_non_wpe,
                 "n_params_backbone": n_params_backbone,
+                "optimizer": args.optimizer,
                 "lr": args.lr,
+                "muon_lr": args.muon_lr if args.optimizer == "muon" else None,
                 "min_lr": args.min_lr,
                 "warmup_steps": args.warmup_steps,
                 "batch_size": args.batch_size,
@@ -1499,12 +1537,20 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
         completed_steps = start_step
         stopped_early_reason: str | None = None
         stopped_early = False
+        max_peak_vram_mb = 0.0
+        tok_per_sec_samples: list[float] = []
 
         for step_idx in range(start_step, args.max_steps):
             step_t0 = time.perf_counter()
-            current_lr = get_lr(step_idx, args.warmup_steps, args.max_steps, args.lr, args.min_lr)
+            if args.reset_scheduler_on_resume and start_step > 0:
+                sched_step = step_idx - start_step
+                sched_max = max(1, args.max_steps - start_step)
+            else:
+                sched_step = step_idx
+                sched_max = args.max_steps
+            current_lr = get_lr(sched_step, args.warmup_steps, sched_max, args.lr, args.min_lr)
             for group in optimizer.param_groups:
-                group["lr"] = current_lr
+                group["lr"] = current_lr * float(group.get("lr_mult", 1.0))
 
             model.train()
             optimizer.zero_grad(set_to_none=True)
@@ -1591,6 +1637,8 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                 if ctx.device.type == "cuda"
                 else 0.0
             )
+            tok_per_sec_samples.append(tok_per_sec)
+            max_peak_vram_mb = max(max_peak_vram_mb, peak_vram_mb)
 
             should_eval = (
                 (completed_steps % args.eval_interval == 0)
@@ -1928,6 +1976,10 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                 "last_train_loss": last_train_loss if math.isfinite(last_train_loss) else None,
                 "stopped_early_reason": stopped_early_reason,
                 "train_time_sec": round(time.monotonic() - start_wall, 2),
+                "mean_tok_per_sec": round(
+                    sum(tok_per_sec_samples) / max(1, len(tok_per_sec_samples)), 1
+                ),
+                "peak_vram_mb": round(max_peak_vram_mb, 1),
                 "test_metrics": test_summary,
                 "export_dir": str(export_dir) if export_dir is not None else None,
             }

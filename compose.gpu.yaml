@@ -1,5 +1,11 @@
 services:
   api:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.api
+      target: runtime
+      args:
+        TORCH_INDEX_URL: ${TORCH_CUDA_INDEX_URL:-https://download.pytorch.org/whl/cu121}
     environment:
       MINIGPT_DEVICE: cuda
     deploy:

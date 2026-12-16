@@ -29,6 +29,7 @@ demo = [
 dev = [
     "pytest>=7.4.0",
     "ruff>=0.4.0",
+    "psutil>=5.9.0",
 ]
 logging = [
     "tensorboard>=2.14.0",
@@ -39,6 +40,9 @@ serving = [
     "uvicorn[standard]>=0.30.0",
     "safetensors>=0.4.0",
     "httpx>=0.27.0",
+]
+quant = [
+    "torchao==0.18.0",
 ]
 
 [tool.setuptools.packages.find]

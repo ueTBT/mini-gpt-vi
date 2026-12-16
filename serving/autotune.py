@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 import unicodedata
 from dataclasses import asdict, dataclass
@@ -78,6 +79,10 @@ _WEB_BOILERPLATE_CUES = (
     "bản mẫu",
     "chính quyền địa phương",
     "nghị định",
+    "mở trình duyệt web",
+    "trình duyệt web của bạn",
+    "trên trang web của bạn",
+    "trang web của bạn để",
 )
 _ALPACA_FILLER_CUES = (
     "truyền đạt thông tin chi tiết",
@@ -88,8 +93,35 @@ _ALPACA_FILLER_CUES = (
     "tạo ra một tác phẩm",
     "thực hiện các nhiệm vụ cụ thể một cách hiệu quả",
 )
-_PROMPT_WEB_TERMS = ("wikipedia", "bách khoa", "nghị định", "chính quyền", "luật")
-_STRUCTURE_REQUEST_CUES = ("liệt kê", "3 ", "5 ", "bước", "các bước", "sắp xếp")
+_PROMPT_WEB_TERMS = (
+    "wikipedia",
+    "bách khoa",
+    "nghị định",
+    "chính quyền",
+    "luật",
+    "web",
+    "internet",
+    "mạng",
+    "trình duyệt",
+    "trang",
+    "tài khoản",
+    "email",
+    "ứng dụng",
+    "app",
+)
+_STRUCTURE_REQUEST_CUES = (
+    "liệt kê",
+    "3 ",
+    "5 ",
+    "bước",
+    "các bước",
+    "sắp xếp",
+    "lời khuyên",
+    "gạch đầu dòng",
+    "phân loại",
+    "kể tên",
+    "thứ tự",
+)
 _VI_FUNCTION_WORDS = frozenset(
     {
         "nào",
@@ -113,6 +145,17 @@ _VI_FUNCTION_WORDS = frozenset(
         "với",
         "tại",
         "được",
+        "không",
+        "cần",
+        "phải",
+        "ngắn",
+        "gọn",
+        "đoạn",
+        "văn",
+        "câu",
+        "sau",
+        "hơn",
+        "nhất",
         "làm",
         "như",
         "cách",
@@ -130,6 +173,7 @@ _VI_FUNCTION_WORDS = frozenset(
         "đến",
         "bằng",
         "về",
+        "để",
     }
 )
 
@@ -257,46 +301,124 @@ def recommend_autotune(prompt: str, mode: str = "auto") -> AutoTuneProfile:
     return _PROFILES["writing" if mode == "chat" else "continuation"]
 
 
-def _has_short_phrase_stutter(words: list[str]) -> bool:
-    """Phát hiện lỗi lặp cụm 2–4 từ liên tiếp (ví dụ: 'học máy học máy')."""
+def extract_words(text: str) -> list[str]:
+    """Tách danh sách từ chữ thường chuẩn NFC."""
+    return [w.lower() for w in _WORD_RE.findall(unicodedata.normalize("NFC", text or ""))]
+
+
+def has_adjacent_word_repeat(words: list[str]) -> bool:
+    """Phát hiện lặp từ đơn hoặc lặp cụm 2 từ kề nhau."""
+    for i in range(len(words) - 1):
+        if words[i] == words[i + 1] and len(words[i]) >= 2:
+            return True
+    for i in range(len(words) - 3):
+        if words[i : i + 2] == words[i + 2 : i + 4]:
+            return True
+    return False
+
+
+def has_short_phrase_stutter(words: list[str]) -> bool:
+    """Phát hiện lỗi lặp cụm 2–4 từ hoặc lặp từ dày đặc trong cửa sổ gần."""
     n = len(words)
     for span in (2, 3, 4):
         for i in range(n - 2 * span + 1):
             if words[i : i + span] == words[i + span : i + 2 * span]:
                 return True
+    for i in range(n - 3):
+        bigram = (words[i], words[i + 1])
+        if len(bigram[0]) < 2 and len(bigram[1]) < 2:
+            continue
+        limit = min(n - 1, i + 6)
+        for j in range(i + 2, limit):
+            if (words[j], words[j + 1]) == bigram:
+                return True
+    for i in range(n):
+        window_end = min(n, i + 12)
+        if len(words[i]) >= 3 and words[i:window_end].count(words[i]) >= 3:
+            return True
     return False
 
 
-def score_candidate(
+def score_vietnamese_candidate(
     prompt: str,
     generated_text: str,
     stopped_by_eos: bool,
+    *,
     category: str = "qa",
+    apply_sft_template: bool = True,
+    avg_prob_pct: float | None = None,
+    lexical_metrics: dict[str, float] | None = None,
 ) -> float:
-    """Chấm điểm độ sát nghĩa, hoàn chỉnh câu và chống lặp để chọn ứng viên Best-of-N tốt nhất."""
+    """Lõi chấm điểm ứng viên Best-of-N thống nhất giữa API Serving và Gradio Lab."""
     clean = unicodedata.normalize("NFC", generated_text or "").strip()
     if not clean:
-        return -500.0
+        return -1000.0 if lexical_metrics is not None else -500.0
+
+    words = extract_words(clean)
+    n_words = len(words)
+    if lexical_metrics is not None and n_words < 3:
+        return -500.0 + n_words * 5.0
     if len(clean) < 2:
         return -200.0
 
     score = 0.0
+    if lexical_metrics is not None:
+        rep4 = float(lexical_metrics.get("rep_4", 0.0))
+        d1 = float(lexical_metrics.get("distinct_1", 0.0))
+        d2 = float(lexical_metrics.get("distinct_2", 0.0))
+        score += 18.0 * d1 + 28.0 * d2
+        if rep4 > 0.0:
+            score -= 120.0 * rep4 + 10.0
+    if avg_prob_pct is not None:
+        score += 0.06 * float(avg_prob_pct)
+
+    if words and has_adjacent_word_repeat(words):
+        score -= 18.0
+    if words and has_short_phrase_stutter(words):
+        score -= 28.0
+    if _CJK_RE.search(clean) or "\ufffd" in clean:
+        score -= 60.0
+    if any(a.islower() and b.isupper() for a, b in itertools.pairwise(clean)):
+        score -= 12.0
+
+    p_list = extract_words(prompt)
+    p_words = set(p_list)
+    novel_words = [w for w in words if w not in p_words] if words else []
+    novel_ratio = (len(novel_words) / max(1, n_words)) if words else 0.0
+
+    if category == "continuation" and not apply_sft_template:
+        if "\n\n" in clean:
+            score -= 24.0
+        if clean.startswith(("\n", ".", ",")):
+            score -= 12.0
+        if len(p_list) >= 2 and words[:2] == p_list[-2:]:
+            score -= 15.0
+        if stopped_by_eos and clean.endswith((".", "!", "…", '"', "”")):
+            score += 10.0
+        elif not clean.endswith((".", "!", "?", "…", '"', "”")):
+            score -= 12.0
+        if 14 <= n_words <= 65:
+            score += 10.0
+        score += 12.0 * novel_ratio
+        return round(score, 4)
+
     low = clean.lower()
     p_low = unicodedata.normalize("NFC", prompt or "").strip().lower()
+    overlap_ratio = 1.0 - novel_ratio
 
-    if _CJK_RE.search(clean):
-        score -= 60.0
+    if clean.endswith("?"):
+        score -= 45.0 if len(novel_words) <= 6 else 35.0
+    elif overlap_ratio >= 0.72 and len(novel_words) <= 5:
+        score -= 42.0
+    elif len(novel_words) <= 4 and category in {"qa", "explanation"}:
+        score -= 18.0
 
-    words = _WORD_RE.findall(low)
-    p_words = _WORD_RE.findall(p_low)
-    novel_words = [w for w in words if w not in set(p_words)] if words else []
-    novel_ratio = (len(set(words)) / max(1, len(words))) if words else 0.0
-
-    if words and _has_short_phrase_stutter(words):
-        score -= 28.0
-
-    if category != "continuation" and clean.endswith("?"):
-        score -= 35.0
+    if any(q in low for q in ("bao nhiêu", "thứ mấy")):
+        score -= 24.0
+    elif any(q in low for q in ("là gì", "như thế nào", "ở đâu")) and (
+        clean.endswith("?") or len(novel_words) <= 10
+    ):
+        score -= 22.0
 
     if clean[0].islower():
         score -= 6.0
@@ -337,3 +459,24 @@ def score_candidate(
 
     score += 14.0 * novel_ratio
     return round(score, 4)
+
+
+def _has_short_phrase_stutter(words: list[str]) -> bool:
+    """Alias nội bộ giữ tương thích."""
+    return has_short_phrase_stutter(words)
+
+
+def score_candidate(
+    prompt: str,
+    generated_text: str,
+    stopped_by_eos: bool,
+    category: str = "qa",
+) -> float:
+    """Chấm điểm độ sát nghĩa, hoàn chỉnh câu và chống lặp để chọn ứng viên Best-of-N tốt nhất."""
+    return score_vietnamese_candidate(
+        prompt=prompt,
+        generated_text=generated_text,
+        stopped_by_eos=stopped_by_eos,
+        category=category,
+        apply_sft_template=(category != "continuation"),
+    )

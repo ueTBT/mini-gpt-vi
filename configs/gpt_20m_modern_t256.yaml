@@ -1,0 +1,20 @@
+# Cấu hình Mini-GPT v2 hiện đại khóa block_size=256 (~20.45M tham số)
+# Mục đích: Đối chứng công bằng cùng ngữ cảnh T=256 với v1 classic (configs/gpt_20m.yaml)
+model_name: gpt-20m-modern-t256
+scaling_point: 20M
+arch: modern
+description: Cấu hình Mini-GPT v2 (RMSNorm + RoPE + SwiGLU + SDPA) khóa block_size=256 để so sánh trực tiếp với v1 classic.
+
+vocab_size: 16384
+block_size: 256
+n_layer: 8
+n_head: 6
+n_embd: 384
+ffn_hidden_size: 1024
+rope_theta: 10000.0
+dropout: 0.1
+bias: false
+norm_style: pre
+tie_weights: true
+scale_residual_init: true
+use_sdpa: true
