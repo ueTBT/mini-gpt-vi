@@ -13,6 +13,9 @@ retry_after_sec: 2
 auto_tune_enabled: true
 compile_decode: false
 quantization: none
+micro_batch_enabled: false
+micro_batch_max_size: 8
+micro_batch_window_ms: 15.0
 
 # Khuyến nghị đặt false sau khi đã chuyển toàn bộ checkpoint trên HF Hub sang safetensors
 # (chuyển đổi cục bộ bằng: python -m serving.export_safetensors --checkpoint ... --output-dir ...).

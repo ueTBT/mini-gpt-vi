@@ -1,0 +1,126 @@
+{
+  "timestamp_utc": "2026-12-16T18:01:58.262813+00:00",
+  "checkpoint": "checkpoints\\export_sft",
+  "model_params": 20552064,
+  "hardware": {
+    "cpu": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel",
+    "logical_cores": 18,
+    "total_ram_gb": 15.61,
+    "pytorch_version": "2.14.0+cpu",
+    "peak_rss_mb": 384.89
+  },
+  "prefix_cache": {
+    "uses_fixed_system_prompt_in_prod": false,
+    "tokenizer_has_system_token": false,
+    "serving_config_models": [
+      "mini-gpt-vi-sft",
+      "mini-gpt-vi-pretrain"
+    ],
+    "actual_shared_prefix_tokens": 2,
+    "actual_shared_prefix_prefill_p50_ms": 7.605,
+    "actual_ttft_p50_ms": 15.568,
+    "actual_prefix_share_of_ttft_pct": 48.85,
+    "simulated_system_prompt_tokens": 44,
+    "simulated_system_prefill_p50_ms": 26.812,
+    "simulated_with_system_ttft_p50_ms": 29.647,
+    "simulated_prefix_share_of_ttft_pct": 90.44,
+    "threshold_pct": 20.0,
+    "triggered": false,
+    "reason": "Chưa kích hoạt: cấu hình phục vụ thực tế không đặt system prompt cố định (tokenizer <|system|>=False, tiền tố mặc định '<|user|>\\n' chỉ 2 token)."
+  },
+  "micro_batching": {
+    "load_test_8_clients": {
+      "max_concurrency": 2,
+      "max_queue_size": 8,
+      "micro_batch_enabled": false,
+      "statuses_ok": true,
+      "total_8_client_wave_ms": 2205.86,
+      "total_completion_tokens": 168,
+      "wave_throughput_tok_s": 76.16,
+      "client_latency_p50_ms": 1482.71,
+      "client_latency_p95_ms": 2189.92,
+      "queue_wait_p50_ms": 597.49,
+      "queue_wait_p95_ms": 1597.57,
+      "queue_wait_mean_ms": 765.8,
+      "estimated_compute_mean_ms": 598.31,
+      "queue_share_pct": 56.14,
+      "queue_wait_is_primary_bottleneck": true,
+      "microbatch_stats": {}
+    },
+    "e2e_http_8_clients_with_microbatch": {
+      "max_concurrency": 2,
+      "max_queue_size": 8,
+      "micro_batch_enabled": true,
+      "statuses_ok": true,
+      "total_8_client_wave_ms": 1071.64,
+      "total_completion_tokens": 168,
+      "wave_throughput_tok_s": 156.77,
+      "client_latency_p50_ms": 932.38,
+      "client_latency_p95_ms": 1064.83,
+      "queue_wait_p50_ms": 0.01,
+      "queue_wait_p95_ms": 0.01,
+      "queue_wait_mean_ms": 0.01,
+      "estimated_compute_mean_ms": 817.15,
+      "queue_share_pct": 0.0,
+      "queue_wait_is_primary_bottleneck": false,
+      "microbatch_stats": {
+        "batches_executed": 3,
+        "coalesced_batches": 2,
+        "batched_requests_total": 9
+      },
+      "e2e_speedup_vs_disabled": 2.058,
+      "exact_greedy_text_parity": true
+    },
+    "prototype_throughput": {
+      "prompt_lengths": [
+        15,
+        18,
+        20,
+        28,
+        21,
+        21,
+        23,
+        25
+      ],
+      "sequential_batch1_mean_tok_s": 97.57,
+      "sequential_batch1_mean_wall_ms": 1780.06,
+      "batched_b4_mean_tok_s": 247.93,
+      "batched_b4_mean_wall_ms": 701.58,
+      "batched_b8_mean_tok_s": 362.51,
+      "batched_b8_mean_wall_ms": 489.46,
+      "best_speedup_ratio": 3.715,
+      "required_speedup_ratio": 1.5
+    },
+    "triggered": true
+  },
+  "conditional_others": {
+    "yarn_rope_scaling": {
+      "current_sft_arch": "classic",
+      "current_block_size": 256,
+      "modern_512_checkpoint_present_locally": false,
+      "requires_context_gt_512": false,
+      "triggered": false
+    },
+    "browser_onnx_int8": {
+      "offline_zero_backend_requested": false,
+      "docker_web_bundle_gzip_ok": true,
+      "triggered": false
+    },
+    "gguf_llama_cpp": {
+      "external_llama_cpp_runtime_required": false,
+      "triggered": false
+    },
+    "rust_runtime": {
+      "cpu_greedy_tok_s": 141.9,
+      "docker_api_image_mib": 1655.63,
+      "docker_image_sizes": {
+        "mini-gpt-vi-verify:latest": "2.28GB",
+        "mini-gpt-vi-lab:latest": "2.24GB",
+        "mini-gpt-vi-web:latest": "73.4MB",
+        "mini-gpt-vi-model-init:latest": "1.74GB",
+        "mini-gpt-vi-api:latest": "1.74GB"
+      },
+      "triggered": false
+    }
+  }
+}

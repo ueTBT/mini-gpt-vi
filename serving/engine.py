@@ -21,6 +21,7 @@ from tokenizers import Tokenizer
 from serving.attention import extract_attention_for_tokens
 from serving.autotune import recommend_autotune, score_candidate
 from serving.metrics import MetricsRegistry
+from serving.microbatch import MicroBatchScheduler
 from serving.streaming import IncrementalUTF8Decoder
 from src.models.gpt import GPT, load_gpt_from_checkpoint
 from src.tokenizer.bpe import ASSISTANT_TOKEN, EOS_TOKEN, USER_TOKEN
@@ -244,6 +245,9 @@ class ServingConfig:
     auto_tune_enabled: bool = True
     compile_decode: bool = False
     quantization: str = "none"
+    micro_batch_enabled: bool = False
+    micro_batch_max_size: int = 8
+    micro_batch_window_ms: float = 15.0
     tokenizer_path: str = ""
     hf_repo_id: str = "bach11/mini-gpt-vi"
     tokenizer_hf_filename: str = "tokenizer.json"
@@ -321,6 +325,22 @@ class ServingConfig:
             .strip()
             .lower()
         )
+        mb_env = os.environ.get("MINIGPT_MICRO_BATCH_ENABLED")
+        micro_batch_enabled = (
+            mb_env.strip().lower() not in _ENV_FALSE
+            if mb_env is not None
+            else bool(raw.get("micro_batch_enabled", False))
+        )
+        micro_batch_max_size = int(
+            os.environ.get(
+                "MINIGPT_MICRO_BATCH_MAX_SIZE", raw.get("micro_batch_max_size", 8)
+            )
+        )
+        micro_batch_window_ms = float(
+            os.environ.get(
+                "MINIGPT_MICRO_BATCH_WINDOW_MS", raw.get("micro_batch_window_ms", 15.0)
+            )
+        )
 
         cors_env = os.environ.get("MINIGPT_CORS_ORIGINS")
         cors_origins = (
@@ -344,6 +364,9 @@ class ServingConfig:
             auto_tune_enabled=auto_tune_enabled,
             compile_decode=compile_decode,
             quantization=quantization,
+            micro_batch_enabled=micro_batch_enabled,
+            micro_batch_max_size=max(1, micro_batch_max_size),
+            micro_batch_window_ms=max(0.0, micro_batch_window_ms),
             tokenizer_path=str(raw.get("tokenizer_path", "")),
             hf_repo_id=os.environ.get(
                 "MINIGPT_HF_REPO", str(raw.get("hf_repo_id", "bach11/mini-gpt-vi"))
@@ -492,6 +515,9 @@ class InferenceEngine:
         auto_tune_enabled: bool = True,
         compile_decode: bool = False,
         quantization: str = "none",
+        micro_batch_enabled: bool = False,
+        micro_batch_max_size: int = 8,
+        micro_batch_window_ms: float = 15.0,
     ) -> None:
         """Khởi tạo Engine với tập mô hình, hàng đợi giới hạn và ThreadPoolExecutor riêng."""
         if not models:
@@ -511,15 +537,23 @@ class InferenceEngine:
         self.auto_tune_enabled = bool(auto_tune_enabled)
         self.compile_decode = bool(compile_decode)
         self.quantization = str(quantization or "none")
+        self.micro_batch_enabled = bool(micro_batch_enabled)
+        self.micro_batch_max_size = max(1, int(micro_batch_max_size))
+        self.micro_batch_window_ms = max(0.0, float(micro_batch_window_ms))
 
+        gate_concurrency = (
+            max(self._max_concurrency, self.micro_batch_max_size)
+            if self.micro_batch_enabled
+            else self._max_concurrency
+        )
         self._gate = BoundedConcurrencyGate(
-            max_concurrency=self._max_concurrency,
+            max_concurrency=gate_concurrency,
             max_queue_size=max_queue_size,
             queue_timeout_s=resolved_timeout,
             retry_after_sec=retry_after_sec,
         )
         self._executor = ThreadPoolExecutor(
-            max_workers=self._max_concurrency,
+            max_workers=gate_concurrency,
             thread_name_prefix="minigpt-infer",
         )
         self.metrics = MetricsRegistry(
@@ -528,6 +562,20 @@ class InferenceEngine:
             active_requests_fn=lambda: self._gate.active_requests,
         )
         self._eos_token_id: int | None = tokenizer.token_to_id(EOS_TOKEN)
+        self._pad_token_id: int = int(tokenizer.token_to_id("<|pad|>") or 0)
+        self._microbatch_schedulers: dict[str, MicroBatchScheduler] = {}
+        self._model_schedulers: dict[int, MicroBatchScheduler] = {}
+        if self.micro_batch_enabled:
+            for model_id, entry in models.items():
+                sched = MicroBatchScheduler(
+                    entry.model,
+                    eos_token_id=self._eos_token_id,
+                    pad_token_id=self._pad_token_id,
+                    max_batch_size=self.micro_batch_max_size,
+                    window_ms=self.micro_batch_window_ms,
+                )
+                self._microbatch_schedulers[model_id] = sched
+                self._model_schedulers[id(entry.model)] = sched
 
     @property
     def executor(self) -> ThreadPoolExecutor:
@@ -556,9 +604,18 @@ class InferenceEngine:
         """Giải phóng slot thực thi."""
         self._gate.release()
 
+    def microbatch_stats(self) -> dict[str, dict[str, int]]:
+        """Trả về thống kê gom batch của các scheduler đang bật (phục vụ kiểm thử/đo đạc)."""
+        return {mid: sched.stats() for mid, sched in self._microbatch_schedulers.items()}
+
     def shutdown(self, wait: bool = False) -> None:
-        """Đóng ``ThreadPoolExecutor`` khi ứng dụng kết thúc."""
+        """Đóng ``MicroBatchScheduler`` và ``ThreadPoolExecutor`` khi ứng dụng kết thúc."""
+        for sched in self._microbatch_schedulers.values():
+            sched.shutdown(wait=False)
         self._executor.shutdown(wait=wait, cancel_futures=True)
+        if wait:
+            for sched in self._microbatch_schedulers.values():
+                sched.shutdown(wait=True)
 
     @classmethod
     def from_in_memory(
@@ -579,6 +636,9 @@ class InferenceEngine:
         auto_tune_enabled: bool = True,
         compile_decode: bool = False,
         quantization: str = "none",
+        micro_batch_enabled: bool = False,
+        micro_batch_max_size: int = 8,
+        micro_batch_window_ms: float = 15.0,
     ) -> InferenceEngine:
         """Tạo ``InferenceEngine`` trực tiếp từ các đối tượng ``GPT`` trong RAM (dùng cho test)."""
         loaded: dict[str, _LoadedModel] = {}
@@ -624,6 +684,9 @@ class InferenceEngine:
             auto_tune_enabled=auto_tune_enabled,
             compile_decode=compile_decode,
             quantization=quantization,
+            micro_batch_enabled=micro_batch_enabled,
+            micro_batch_max_size=micro_batch_max_size,
+            micro_batch_window_ms=micro_batch_window_ms,
         )
 
     @classmethod
@@ -695,6 +758,9 @@ class InferenceEngine:
             auto_tune_enabled=resolved_cfg.auto_tune_enabled,
             compile_decode=resolved_cfg.compile_decode,
             quantization=resolved_cfg.quantization,
+            micro_batch_enabled=resolved_cfg.micro_batch_enabled,
+            micro_batch_max_size=resolved_cfg.micro_batch_max_size,
+            micro_batch_window_ms=resolved_cfg.micro_batch_window_ms,
         )
 
     def validate_output_tokens(self, max_tokens: int) -> int:
@@ -881,7 +947,32 @@ class InferenceEngine:
             with torch.inference_mode():
                 if not use_rerank:
                     step_iter: Iterator[tuple[int, float | None, list[tuple[int, float]] | None]]
-                    if return_token_probs:
+                    scheduler = (
+                        self._model_schedulers.get(id(model))
+                        if (
+                            self.micro_batch_enabled
+                            and use_cache
+                            and len(prompt_ids) + max_new_tokens <= model.config.block_size
+                        )
+                        else None
+                    )
+                    if scheduler is not None:
+                        step_iter = scheduler.submit(
+                            prompt_ids=prompt_ids,
+                            max_new_tokens=max_new_tokens,
+                            temperature=temperature,
+                            top_k=top_k,
+                            top_p=top_p,
+                            min_p=min_p,
+                            repetition_penalty=repetition_penalty,
+                            no_repeat_ngram_size=no_repeat_ngram_size,
+                            penalize_prompt=penalize_prompt,
+                            block_prompt_ngrams=block_prompt_ngrams,
+                            return_token_probs=return_token_probs,
+                            top_logprobs=top_logprobs,
+                            stop_event=stop_event,
+                        )
+                    elif return_token_probs:
                         step_iter = (
                             (tid, cprob, cands)
                             for tid, cprob, cands in model.generate_stream_with_probs(
