@@ -1,0 +1,19 @@
+# Ablation v2 (GĐ3.2) — Classic GPT-3M chỉ thay Learned PE -> RoPE
+model_name: gpt-3m-rope-only
+scaling_point: 3M
+arch: classic
+pos_emb_type: rope
+description: Biến thể ablation 3M chỉ bật RoPE (giữ LayerNorm + GELU) để tách đóng góp riêng lẻ.
+
+vocab_size: 16384
+block_size: 256
+n_layer: 4
+n_head: 4
+n_embd: 128
+rope_theta: 10000.0
+dropout: 0.1
+bias: false
+norm_style: pre
+tie_weights: true
+scale_residual_init: true
+use_sdpa: true

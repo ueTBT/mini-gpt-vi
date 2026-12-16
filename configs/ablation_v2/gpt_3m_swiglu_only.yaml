@@ -1,0 +1,19 @@
+# Ablation v2 (GĐ3.2) — Classic GPT-3M chỉ thay MLP GELU -> SwiGLU (hidden=320)
+model_name: gpt-3m-swiglu-only
+scaling_point: 3M
+arch: classic
+ffn_type: swiglu
+ffn_hidden_size: 320
+description: Biến thể ablation 3M chỉ bật SwiGLU (giữ LayerNorm + Learned PE) để tách đóng góp riêng lẻ.
+
+vocab_size: 16384
+block_size: 256
+n_layer: 4
+n_head: 4
+n_embd: 128
+dropout: 0.1
+bias: false
+norm_style: pre
+tie_weights: true
+scale_residual_init: true
+use_sdpa: true

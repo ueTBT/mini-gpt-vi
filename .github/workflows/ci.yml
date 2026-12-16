@@ -24,7 +24,7 @@ jobs:
 
       - name: Ruff lint (Role B + serving)
         run: |
-          ruff check app.py scripts/benchmark_serving.py scripts/quantize_int8.py src/models/gpt.py src/train/train_lm.py src/train/sample_grid.py serving tests/test_gpt.py tests/test_checkpoint.py tests/test_sampling.py tests/test_app.py tests/test_reproduce_script.py tests/test_v2_system.py tests/test_serving_resilience.py tests/test_inference_optimization.py
+          ruff check app.py scripts/benchmark_serving.py scripts/quantize_int8.py scripts/summarize_gd3_runs.py src/models/gpt.py src/train/train_lm.py src/train/sample_grid.py src/train/muon.py src/train/orpo.py serving tests/test_gpt.py tests/test_checkpoint.py tests/test_sampling.py tests/test_app.py tests/test_reproduce_script.py tests/test_v2_system.py tests/test_serving_resilience.py tests/test_inference_optimization.py tests/test_gd3_modeling.py
 
       - name: Pytest suite (CPU)
         run: |

@@ -39,6 +39,9 @@ __all__ = [
 ]
 
 _ARCH_CHOICES = ("classic", "modern")
+_NORM_CHOICES = ("layer", "rms")
+_POS_EMB_CHOICES = ("learned", "rope")
+_FFN_CHOICES = ("gelu", "swiglu")
 
 
 @dataclass
@@ -63,6 +66,11 @@ class GPTConfig:
         ffn_hidden_size: Số chiều ẩn của FFN; ``0`` = tự động (``4d`` cho classic,
             ``8/3·d`` làm tròn lên bội 64 cho SwiGLU).
         use_sdpa: Dùng ``F.scaled_dot_product_attention`` khi không cần trả trọng số attention.
+        norm_type: Ghi đè chuẩn hóa (``None`` theo ``arch``, hoặc ``"layer"`` / ``"rms"``).
+        pos_emb_type: Ghi đè mã hóa vị trí (``None`` theo ``arch``, hoặc ``"learned"`` / ``"rope"``).
+        ffn_type: Ghi đè FFN (``None`` theo ``arch``, hoặc ``"gelu"`` / ``"swiglu"``).
+        qk_norm: Bật RMSNorm theo head trên Q và K trước khi tính attention (mặc định False).
+        n_kv_heads: Số key/value head cho GQA (``None`` = MHA bằng ``n_head``).
     """
 
     vocab_size: int = 16384
@@ -79,6 +87,37 @@ class GPTConfig:
     rope_theta: float = 10000.0
     ffn_hidden_size: int = 0
     use_sdpa: bool = True
+    norm_type: str | None = None
+    pos_emb_type: str | None = None
+    ffn_type: str | None = None
+    qk_norm: bool = False
+    n_kv_heads: int | None = None
+
+    @property
+    def effective_norm_type(self) -> str:
+        """Kiểu tầng chuẩn hóa thực tế sau khi xét ghi đè."""
+        if self.norm_type is not None:
+            return self.norm_type
+        return "rms" if self.arch == "modern" else "layer"
+
+    @property
+    def effective_pos_emb_type(self) -> str:
+        """Kiểu mã hóa vị trí thực tế sau khi xét ghi đè."""
+        if self.pos_emb_type is not None:
+            return self.pos_emb_type
+        return "rope" if self.arch == "modern" else "learned"
+
+    @property
+    def effective_ffn_type(self) -> str:
+        """Kiểu mạng FFN thực tế sau khi xét ghi đè."""
+        if self.ffn_type is not None:
+            return self.ffn_type
+        return "swiglu" if self.arch == "modern" else "gelu"
+
+    @property
+    def effective_n_kv_heads(self) -> int:
+        """Số head cho K/V (mặc định bằng ``n_head`` tức MHA chuẩn)."""
+        return self.n_head if self.n_kv_heads is None else self.n_kv_heads
 
     @property
     def head_dim(self) -> int:
@@ -90,7 +129,7 @@ class GPTConfig:
         """Số chiều ẩn thực tế của FFN sau khi giải quyết giá trị tự động."""
         if self.ffn_hidden_size > 0:
             return self.ffn_hidden_size
-        if self.arch == "modern":
+        if self.effective_ffn_type == "swiglu":
             return int(math.ceil((8 * self.n_embd / 3) / 64) * 64)
         return 4 * self.n_embd
 
@@ -120,7 +159,28 @@ class GPTConfig:
             )
         if self.arch not in _ARCH_CHOICES:
             raise ValueError(f"arch phải là một trong {_ARCH_CHOICES}, nhận được '{self.arch}'.")
-        if self.arch == "modern" and self.head_dim % 2 != 0:
+        if self.norm_type is not None and self.norm_type not in _NORM_CHOICES:
+            raise ValueError(
+                f"norm_type phải là None hoặc một trong {_NORM_CHOICES}, nhận được '{self.norm_type}'."
+            )
+        if self.pos_emb_type is not None and self.pos_emb_type not in _POS_EMB_CHOICES:
+            raise ValueError(
+                f"pos_emb_type phải là None hoặc một trong {_POS_EMB_CHOICES}, nhận được '{self.pos_emb_type}'."
+            )
+        if self.ffn_type is not None and self.ffn_type not in _FFN_CHOICES:
+            raise ValueError(
+                f"ffn_type phải là None hoặc một trong {_FFN_CHOICES}, nhận được '{self.ffn_type}'."
+            )
+        if self.n_kv_heads is not None:
+            if self.n_kv_heads <= 0 or self.n_kv_heads > self.n_head:
+                raise ValueError(
+                    f"n_kv_heads phải nằm trong [1, n_head={self.n_head}], nhận được {self.n_kv_heads}."
+                )
+            if self.n_head % self.n_kv_heads != 0:
+                raise ValueError(
+                    f"n_head ({self.n_head}) phải chia hết cho n_kv_heads ({self.n_kv_heads}) khi bật GQA."
+                )
+        if self.effective_pos_emb_type == "rope" and self.head_dim % 2 != 0:
             raise ValueError(f"RoPE cần head_dim chẵn, nhận được head_dim={self.head_dim}.")
         if self.rope_theta <= 0:
             raise ValueError(f"rope_theta phải > 0, nhận được {self.rope_theta}.")
@@ -191,8 +251,8 @@ class RMSNorm(nn.Module):
 
 
 def _make_norm(config: GPTConfig) -> nn.Module:
-    """Tạo tầng chuẩn hóa theo kiến trúc: LayerNorm (classic) hoặc RMSNorm (modern)."""
-    if config.arch == "modern":
+    """Tạo tầng chuẩn hóa theo kiến trúc: LayerNorm (classic) hoặc RMSNorm (modern/ablation)."""
+    if config.effective_norm_type == "rms":
         return RMSNorm(config.n_embd)
     return nn.LayerNorm(config.n_embd, bias=config.bias)
 
@@ -317,20 +377,27 @@ class CausalSelfAttention(nn.Module):
     """
 
     def __init__(self, config: GPTConfig) -> None:
-        """Khởi tạo các phép chiếu Q/K/V gộp, chiếu đầu ra và bộ đệm causal mask."""
+        """Khởi tạo các phép chiếu Q/K/V gộp (hỗ trợ GQA & QK-Norm), chiếu đầu ra và causal mask."""
         super().__init__()
         self.n_head = config.n_head
+        self.n_kv_heads = config.effective_n_kv_heads
+        self.n_rep = self.n_head // self.n_kv_heads
         self.n_embd = config.n_embd
         self.head_dim = config.n_embd // config.n_head
+        self.kv_dim = self.n_kv_heads * self.head_dim
         self.block_size = config.block_size
         self.use_sdpa = config.use_sdpa
-        self.use_rope = config.arch == "modern"
+        self.use_rope = config.effective_pos_emb_type == "rope"
+        self.qk_norm = config.qk_norm
 
-        # Chiếu gộp Q, K, V trong một phép nhân ma trận để tối ưu băng thông bộ nhớ
-        self.c_attn = nn.Linear(config.n_embd, 3 * config.n_embd, bias=config.bias)
+        # Chiếu gộp Q (n_embd), K (kv_dim), V (kv_dim) trong một phép nhân ma trận
+        self.c_attn = nn.Linear(config.n_embd, config.n_embd + 2 * self.kv_dim, bias=config.bias)
         self.c_proj = nn.Linear(config.n_embd, config.n_embd, bias=config.bias)
         # Đánh dấu phép chiếu residual để thu nhỏ std khởi tạo theo GPT-2: 0.02 / sqrt(2 * n_layer)
         self.c_proj._residual_proj = True
+
+        self.q_norm: RMSNorm | None = RMSNorm(self.head_dim) if self.qk_norm else None
+        self.k_norm: RMSNorm | None = RMSNorm(self.head_dim) if self.qk_norm else None
 
         self.attn_dropout = nn.Dropout(config.dropout)
         self.resid_dropout = nn.Dropout(config.dropout)
@@ -364,18 +431,23 @@ class CausalSelfAttention(nn.Module):
     ):
         """Tính Causal Self-Attention theo công thức Scaled Dot-Product Attention.
 
-        Hỗ trợ cả bộ đệm tĩnh (``StaticKVCache``) lẫn KV-Cache động truyền thống khi suy luận.
+        Hỗ trợ GQA (``n_kv_heads``), QK-Norm tùy chọn, bộ đệm tĩnh (``StaticKVCache``)
+        và KV-Cache động truyền thống khi suy luận.
         """
         B, T, C = x.size()  # x: (B, T, n_embd)
 
-        # Tạo Q, K, V: (B, T, n_embd) -> (B, T, 3 * n_embd) -> 3 * (B, T, n_embd)
+        # Tạo Q (n_embd), K (kv_dim), V (kv_dim)
         qkv = self.c_attn(x)
-        q, k, v = qkv.split(self.n_embd, dim=2)
+        q, k, v = qkv.split((self.n_embd, self.kv_dim, self.kv_dim), dim=2)
 
-        # Tách multi-head: (B, T, n_embd) -> (B, n_head, T, head_dim)
+        # Tách multi-head: Q -> (B, n_head, T, head_dim); K/V -> (B, n_kv_heads, T, head_dim)
         q = q.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
-        k = k.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
-        v = v.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
+        k = k.view(B, T, self.n_kv_heads, self.head_dim).transpose(1, 2)
+        v = v.view(B, T, self.n_kv_heads, self.head_dim).transpose(1, 2)
+
+        if self.q_norm is not None and self.k_norm is not None:
+            q = self.q_norm(q)
+            k = self.k_norm(k)
 
         if static_cache is not None:
             if cache_pos is None:
@@ -386,12 +458,14 @@ class CausalSelfAttention(nn.Module):
                 q = apply_rope(q, cos, sin)
                 k = apply_rope(k, cos, sin)
             k, v = static_cache.update(layer_idx, k, v, cache_pos)
+            k_att = k if self.n_rep == 1 else k.repeat_interleave(self.n_rep, dim=1)
+            v_att = v if self.n_rep == 1 else v.repeat_interleave(self.n_rep, dim=1)
 
             if self.use_sdpa and not return_attn_weights:
                 y = F.scaled_dot_product_attention(
                     q,
-                    k,
-                    v,
+                    k_att,
+                    v_att,
                     attn_mask=static_attn_mask,
                     dropout_p=0.0,
                     is_causal=False,
@@ -399,11 +473,11 @@ class CausalSelfAttention(nn.Module):
                 y = y.transpose(1, 2).contiguous().view(B, T, C)
                 return self.resid_dropout(self.c_proj(y))
 
-            att = (q @ k.transpose(-2, -1)) * (1.0 / math.sqrt(self.head_dim))
+            att = (q @ k_att.transpose(-2, -1)) * (1.0 / math.sqrt(self.head_dim))
             if static_attn_mask is not None:
                 att = att.masked_fill(~static_attn_mask, float("-inf"))
             attn_weights = F.softmax(att, dim=-1)
-            y = self.attn_dropout(attn_weights) @ v
+            y = self.attn_dropout(attn_weights) @ v_att
             y = y.transpose(1, 2).contiguous().view(B, T, C)
             y = self.resid_dropout(self.c_proj(y))
             if return_attn_weights:
@@ -425,11 +499,13 @@ class CausalSelfAttention(nn.Module):
 
         if past_kv is not None:
             past_k, past_v = past_kv
-            k = torch.cat((past_k, k), dim=2)  # (B, n_head, past_len + T, head_dim)
+            k = torch.cat((past_k, k), dim=2)  # (B, n_kv_heads, past_len + T, head_dim)
             v = torch.cat((past_v, v), dim=2)
 
         T_kv = k.size(2)
         present_kv = (k, v)
+        k_att = k if self.n_rep == 1 else k.repeat_interleave(self.n_rep, dim=1)
+        v_att = v if self.n_rep == 1 else v.repeat_interleave(self.n_rep, dim=1)
 
         if self.use_sdpa and not return_attn_weights:
             # Căn mask đúng khi có KV-Cache: is_causal=True của PyTorch căn góc TRÊN-TRÁI,
@@ -442,8 +518,8 @@ class CausalSelfAttention(nn.Module):
                 attn_mask = self.causal_mask[:, :, past_len : past_len + T, :T_kv].bool()
             y = F.scaled_dot_product_attention(
                 q,
-                k,
-                v,
+                k_att,
+                v_att,
                 attn_mask=attn_mask,
                 dropout_p=self.attn_dropout.p if self.training else 0.0,
                 is_causal=is_causal,
@@ -455,7 +531,7 @@ class CausalSelfAttention(nn.Module):
             return y
 
         # Scaled dot-product scores: (B, n_head, T, head_dim) @ (B, n_head, head_dim, T_kv) -> (B, n_head, T, T_kv)
-        att = (q @ k.transpose(-2, -1)) * (1.0 / math.sqrt(self.head_dim))
+        att = (q @ k_att.transpose(-2, -1)) * (1.0 / math.sqrt(self.head_dim))
 
         # Che các vị trí tương lai (j > past_len + i) bằng -inf trước khi qua softmax
         mask = self.causal_mask[:, :, past_len : past_len + T, :T_kv]
@@ -465,7 +541,7 @@ class CausalSelfAttention(nn.Module):
         attn_weights = F.softmax(att, dim=-1)
 
         # Áp dụng dropout trên trọng số attention rồi nhân với V -> (B, n_head, T, head_dim)
-        y = self.attn_dropout(attn_weights) @ v
+        y = self.attn_dropout(attn_weights) @ v_att
 
         # Ghép các head lại: (B, n_head, T, head_dim) -> (B, T, n_embd)
         y = y.transpose(1, 2).contiguous().view(B, T, C)
@@ -534,7 +610,9 @@ class TransformerBlock(nn.Module):
         self.ln_1 = _make_norm(config)
         self.attn = CausalSelfAttention(config)
         self.ln_2 = _make_norm(config)
-        self.mlp: nn.Module = SwiGLUMLP(config) if config.arch == "modern" else MLP(config)
+        self.mlp: nn.Module = (
+            SwiGLUMLP(config) if config.effective_ffn_type == "swiglu" else MLP(config)
+        )
 
     def forward(
         self,
@@ -606,7 +684,9 @@ class GPT(nn.Module):
 
         self.wte = nn.Embedding(config.vocab_size, config.n_embd)
         self.wpe: nn.Embedding | None = (
-            nn.Embedding(config.block_size, config.n_embd) if config.arch == "classic" else None
+            nn.Embedding(config.block_size, config.n_embd)
+            if config.effective_pos_emb_type == "learned"
+            else None
         )
         self.drop = nn.Dropout(config.dropout)
         self.blocks = nn.ModuleList(
@@ -666,7 +746,7 @@ class GPT(nn.Module):
         return StaticKVCache(
             batch_size=batch_size,
             n_layers=self.config.n_layer,
-            n_kv_heads=self.config.n_head,
+            n_kv_heads=self.config.effective_n_kv_heads,
             max_seq_len=max(1, resolved_max),
             head_dim=self.config.head_dim,
             dtype=dtype or ref_weight.dtype,
@@ -1085,7 +1165,7 @@ class GPT(nn.Module):
     ) -> torch.Tensor:
         """Chạy Prefill toàn bộ prompt một lần và điền sẵn ``StaticKVCache``."""
         logits, _ = self(idx, static_cache=static_cache, cache_pos=cache_pos)  # type: ignore[misc]
-        static_cache.seq_len = int(idx.size(1))
+        static_cache.seq_len = int(cache_pos[-1].item()) + 1
         return logits
 
     def _decode_one_step_eager(
@@ -1642,15 +1722,17 @@ def _coerce_gpt_config(raw_cfg: GPTConfig | dict[str, Any]) -> GPTConfig:
 
 
 def _infer_config_from_state_dict(state_dict: dict[str, Any]) -> GPTConfig:
-    """Suy luận ``GPTConfig`` trực tiếp từ kích thước tensor trong ``state_dict`` (hỗ trợ cả classic và modern)."""
+    """Suy luận ``GPTConfig`` trực tiếp từ kích thước tensor trong ``state_dict`` (hỗ trợ classic, modern, GQA, QK-Norm)."""
     if "wte.weight" not in state_dict:
         raise ValueError("Checkpoint thiếu 'wte.weight' nên không thể suy luận GPTConfig.")
     vocab_size, n_embd = (int(dim) for dim in state_dict["wte.weight"].shape)
 
-    is_modern = ("wpe.weight" not in state_dict) or ("blocks.0.mlp.w_gate.weight" in state_dict)
+    has_wpe = "wpe.weight" in state_dict
+    has_swiglu = "blocks.0.mlp.w_gate.weight" in state_dict
+    is_modern = (not has_wpe) and has_swiglu
     arch = "modern" if is_modern else "classic"
 
-    if "wpe.weight" in state_dict:
+    if has_wpe:
         block_size = int(state_dict["wpe.weight"].shape[0])
     elif "blocks.0.attn.causal_mask" in state_dict:
         block_size = int(state_dict["blocks.0.attn.causal_mask"].shape[-1])
@@ -1676,13 +1758,20 @@ def _infer_config_from_state_dict(state_dict: dict[str, Any]) -> GPTConfig:
         else ("blocks.0.ln_1.bias" in state_dict)
     )
     ffn_hidden_size = 0
-    if is_modern and "blocks.0.mlp.w_gate.weight" in state_dict:
+    if has_swiglu:
         ffn_hidden_size = int(state_dict["blocks.0.mlp.w_gate.weight"].shape[0])
     tie_weights = ("lm_head.weight" not in state_dict) or torch.equal(
         state_dict["lm_head.weight"], state_dict["wte.weight"]
     )
 
-    if n_embd in _STANDARD_HEADS_BY_EMBD:
+    qk_norm = "blocks.0.attn.q_norm.weight" in state_dict
+    if qk_norm:
+        inferred_hd = int(state_dict["blocks.0.attn.q_norm.weight"].shape[0])
+        if inferred_hd > 0 and n_embd % inferred_hd == 0:
+            n_head = n_embd // inferred_hd
+        else:
+            n_head = 1
+    elif n_embd in _STANDARD_HEADS_BY_EMBD:
         n_head = _STANDARD_HEADS_BY_EMBD[n_embd]
     elif n_embd % 64 == 0:
         n_head = max(1, n_embd // 64)
@@ -1690,6 +1779,23 @@ def _infer_config_from_state_dict(state_dict: dict[str, Any]) -> GPTConfig:
         n_head = max(1, n_embd // 32)
     else:
         n_head = 1
+
+    n_kv_heads: int | None = None
+    if "blocks.0.attn.c_attn.weight" in state_dict:
+        head_dim = n_embd // n_head
+        c_attn_out = int(state_dict["blocks.0.attn.c_attn.weight"].shape[0])
+        kv_total = c_attn_out - n_embd
+        if head_dim > 0 and kv_total > 0 and kv_total % (2 * head_dim) == 0:
+            inferred_kv = kv_total // (2 * head_dim)
+            if inferred_kv != n_head:
+                n_kv_heads = inferred_kv
+
+    pos_emb_type: str | None = None
+    ffn_type: str | None = None
+    if arch == "classic" and not has_wpe:
+        pos_emb_type = "rope"
+    if arch == "classic" and has_swiglu:
+        ffn_type = "swiglu"
 
     return GPTConfig(
         vocab_size=vocab_size,
@@ -1701,6 +1807,10 @@ def _infer_config_from_state_dict(state_dict: dict[str, Any]) -> GPTConfig:
         tie_weights=tie_weights,
         arch=arch,
         ffn_hidden_size=ffn_hidden_size,
+        pos_emb_type=pos_emb_type,
+        ffn_type=ffn_type,
+        qk_norm=qk_norm,
+        n_kv_heads=n_kv_heads,
     )
 
 
