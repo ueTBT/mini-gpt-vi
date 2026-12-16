@@ -64,6 +64,7 @@ COPY --chown=appuser:appuser compose.gpu.yaml compose.gpu.yaml
 COPY --chown=appuser:appuser web/ web/
 COPY --from=web-builder --chown=appuser:appuser /build/web/dist/ web/dist/
 COPY --chown=appuser:appuser docs/06_experiment_log.csv docs/06_experiment_log.csv
+COPY --chown=appuser:appuser docs/upgrade/ docs/upgrade/
 COPY --chown=appuser:appuser app.py app.py
 COPY --chown=appuser:appuser pyproject.toml pyproject.toml
 COPY --chown=appuser:appuser reproduce_results.sh reproduce_results.sh
