@@ -40,13 +40,24 @@ from torch.nn.parallel import DistributedDataParallel as DDP
 
 try:
     from src.eval.metrics import compute_bpc, compute_ppl
-    from src.models.gpt import GPT, GPTConfig, load_gpt_from_checkpoint
+    from src.models.gpt import GPT, GPTConfig, load_gpt_from_checkpoint, save_pretrained
 except ModuleNotFoundError:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
     from src.eval.metrics import compute_bpc, compute_ppl
-    from src.models.gpt import GPT, GPTConfig, load_gpt_from_checkpoint
+    from src.models.gpt import GPT, GPTConfig, load_gpt_from_checkpoint, save_pretrained
 
 DEFAULT_PRELOAD_RAM_MAX_MB = 1536
+
+DEFAULT_GOLDEN_PROMPTS: tuple[str, ...] = (
+    "Trí tuệ nhân tạo đang thay đổi",
+    "Thủ đô của Việt Nam là",
+    "Trong lịch sử phát triển khoa học,",
+    "Một chế độ ăn uống lành mạnh gồm",
+    "<|user|>\nGiải thích ngắn gọn khái niệm mạng nơ-ron nhân tạo.\n<|assistant|>\n",
+    "<|user|>\nViết một đoạn ngắn giới thiệu về Vịnh Hạ Long.\n<|assistant|>\n",
+    "<|user|>\nSo sánh sự khác nhau giữa học có giám sát và học không giám sát.\n<|assistant|>\n",
+    "<|user|>\nLiệt kê 3 lợi ích của việc đọc sách mỗi ngày.\n<|assistant|>\n",
+)
 
 TRAIN_METRICS_HEADER = [
     "run_id",
@@ -825,6 +836,116 @@ def _append_metrics_csv(csv_path: Path, row: dict[str, Any]) -> None:
         writer.writerow(row)
 
 
+def _compute_rep_n(token_ids: Sequence[int], n: int = 4) -> float:
+    """Tính tỷ lệ lặp n-gram trong danh sách token mới sinh."""
+    if len(token_ids) < n or n <= 0:
+        return 0.0
+    total = len(token_ids) - n + 1
+    unique = {tuple(token_ids[i : i + n]) for i in range(total)}
+    return float(1.0 - len(unique) / total)
+
+
+def _compute_distinct_n(token_ids: Sequence[int], n: int = 2) -> float:
+    """Tính tỷ lệ đa dạng n-gram (Distinct-N) trong danh sách token mới sinh."""
+    if len(token_ids) < n or n <= 0:
+        return 0.0
+    total = len(token_ids) - n + 1
+    unique = {tuple(token_ids[i : i + n]) for i in range(total)}
+    return float(len(unique) / total)
+
+
+@torch.inference_mode()
+def run_golden_prompts_eval(
+    model: GPT,
+    tokenizer: Any,
+    prompts: Sequence[str],
+    device: torch.device,
+    step: int,
+    max_new_tokens: int = 64,
+    out_jsonl: Path | None = None,
+) -> dict[str, Any]:
+    """Sinh mẫu định tính trên bộ Golden Prompts (Greedy + Balanced) và ghi JSONL."""
+    was_training = model.training
+    model.eval()
+    eos_id: int | None = tokenizer.token_to_id("<|endoftext|>")
+    samples: list[dict[str, Any]] = []
+    rep4_greedy_list: list[float] = []
+    rep4_bal_list: list[float] = []
+    dist2_bal_list: list[float] = []
+
+    try:
+        for prompt in prompts:
+            enc = tokenizer.encode(prompt)
+            prompt_ids = enc.ids
+            if not prompt_ids:
+                continue
+            if len(prompt_ids) > model.config.block_size:
+                prompt_ids = prompt_ids[-model.config.block_size :]
+            x = torch.tensor([prompt_ids], dtype=torch.long, device=device)
+
+            out_greedy = model.generate(
+                x,
+                max_new_tokens=max_new_tokens,
+                temperature=0.0,
+                eos_token_id=eos_id,
+                use_cache=True,
+            )
+            gen_greedy = out_greedy[0, len(prompt_ids) :].tolist()
+            if eos_id is not None and eos_id in gen_greedy:
+                gen_greedy = gen_greedy[: gen_greedy.index(eos_id)]
+
+            out_bal = model.generate(
+                x,
+                max_new_tokens=max_new_tokens,
+                temperature=0.8,
+                top_p=0.9,
+                repetition_penalty=1.15,
+                eos_token_id=eos_id,
+                use_cache=True,
+            )
+            gen_bal = out_bal[0, len(prompt_ids) :].tolist()
+            if eos_id is not None and eos_id in gen_bal:
+                gen_bal = gen_bal[: gen_bal.index(eos_id)]
+
+            rep4_g = _compute_rep_n(gen_greedy, n=4)
+            rep4_b = _compute_rep_n(gen_bal, n=4)
+            dist2_b = _compute_distinct_n(gen_bal, n=2)
+            rep4_greedy_list.append(rep4_g)
+            rep4_bal_list.append(rep4_b)
+            dist2_bal_list.append(dist2_b)
+
+            samples.append(
+                {
+                    "prompt": prompt,
+                    "greedy_text": tokenizer.decode(gen_greedy, skip_special_tokens=True),
+                    "balanced_text": tokenizer.decode(gen_bal, skip_special_tokens=True),
+                    "rep4_greedy": round(rep4_g, 4),
+                    "rep4_balanced": round(rep4_b, 4),
+                    "distinct2_balanced": round(dist2_b, 4),
+                }
+            )
+    finally:
+        model.train(was_training)
+
+    record = {
+        "step": int(step),
+        "mean_rep4_greedy": round(
+            sum(rep4_greedy_list) / max(1, len(rep4_greedy_list)), 4
+        ),
+        "mean_rep4_balanced": round(sum(rep4_bal_list) / max(1, len(rep4_bal_list)), 4),
+        "mean_distinct2_balanced": round(
+            sum(dist2_bal_list) / max(1, len(dist2_bal_list)), 4
+        ),
+        "num_prompts": len(samples),
+        "samples": samples,
+    }
+    if out_jsonl is not None:
+        out_jsonl.parent.mkdir(parents=True, exist_ok=True)
+        with out_jsonl.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    return record
+
+
 def _sync_artifacts_to_hf(
     files: Sequence[Path],
     hf_repo_id: str,
@@ -970,6 +1091,35 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
         default=None,
         help="Đường dẫn tệp JSON lưu kết quả của --eval_only_ckpt.",
     )
+    parser.add_argument(
+        "--sample_interval",
+        type=int,
+        default=0,
+        help="Chu kỳ sinh mẫu định tính Golden Prompts theo step (0 để tắt).",
+    )
+    parser.add_argument(
+        "--sample_max_new_tokens",
+        type=int,
+        default=64,
+        help="Số token tối đa sinh cho mỗi Golden Prompt.",
+    )
+    parser.add_argument(
+        "--golden_prompts_file",
+        type=Path,
+        default=None,
+        help="Tệp JSON danh sách prompt cố định (mặc định dùng DEFAULT_GOLDEN_PROMPTS).",
+    )
+    parser.add_argument(
+        "--tokenizer_path",
+        type=Path,
+        default=None,
+        help="Đường dẫn tokenizer.json cho Golden Prompts (mặc định data_dir/tokenizer.json).",
+    )
+    parser.add_argument(
+        "--export_safetensors",
+        action="store_true",
+        help="Xuất mô hình tốt nhất sang out_dir/export_best (model.safetensors + config.json).",
+    )
 
     args = parser.parse_args(argv)
 
@@ -978,6 +1128,8 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     for name in ("batch_size", "grad_accum_steps", "max_steps", "eval_interval", "log_interval", "save_interval"):
         if getattr(args, name) <= 0:
             parser.error(f"--{name} phải lớn hơn 0.")
+    if args.sample_interval < 0 or args.sample_max_new_tokens <= 0:
+        parser.error("--sample_interval phải >= 0 và --sample_max_new_tokens phải > 0.")
     if args.preload_ram_max_mb < 0:
         parser.error("--preload_ram_max_mb phải >= 0.")
     if args.bootstrap_resamples < 0:
@@ -1255,8 +1407,25 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
 
         csv_path = args.log_dir / "train_metrics.csv"
         manifest_path = args.log_dir / "run_manifest.json"
+        golden_jsonl_path = args.log_dir / "golden_samples.jsonl"
+        golden_tokenizer: Any = None
+        golden_prompts: list[str] = list(DEFAULT_GOLDEN_PROMPTS)
         manifest_data: dict[str, Any] = {}
         if ctx.is_master:
+            if args.sample_interval > 0:
+                tok_file = args.tokenizer_path or (args.data_dir / "tokenizer.json")
+                if not tok_file.is_file():
+                    raise FileNotFoundError(
+                        f"Bật --sample_interval={args.sample_interval} nhưng thiếu tokenizer: {tok_file}"
+                    )
+                from tokenizers import Tokenizer
+
+                golden_tokenizer = Tokenizer.from_file(str(tok_file))
+                if args.golden_prompts_file is not None:
+                    raw_gp = json.loads(args.golden_prompts_file.read_text(encoding="utf-8"))
+                    if not isinstance(raw_gp, list) or not all(isinstance(p, str) for p in raw_gp):
+                        raise ValueError("--golden_prompts_file phải là JSON list[str].")
+                    golden_prompts = raw_gp
             args.out_dir.mkdir(parents=True, exist_ok=True)
             args.log_dir.mkdir(parents=True, exist_ok=True)
             if not args.no_tensorboard:
@@ -1560,6 +1729,42 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                         )
                     save_checkpoint_atomic(args.out_dir / "ckpt_latest.pt", ckpt_payload)
 
+                if (
+                    args.sample_interval > 0
+                    and golden_tokenizer is not None
+                    and (
+                        (completed_steps % args.sample_interval == 0)
+                        or (completed_steps == args.max_steps)
+                    )
+                ):
+                    gp_summary = run_golden_prompts_eval(
+                        raw_model,
+                        golden_tokenizer,
+                        golden_prompts,
+                        device=ctx.device,
+                        step=completed_steps,
+                        max_new_tokens=args.sample_max_new_tokens,
+                        out_jsonl=golden_jsonl_path,
+                    )
+                    print(
+                        f"[Golden@{completed_steps}] rep4_greedy={gp_summary['mean_rep4_greedy']:.3f} | "
+                        f"rep4_bal={gp_summary['mean_rep4_balanced']:.3f} | "
+                        f"dist2_bal={gp_summary['mean_distinct2_balanced']:.3f}"
+                    )
+                    if tb_writer is not None:
+                        tb_writer.add_scalar("golden/rep4_greedy", gp_summary["mean_rep4_greedy"], completed_steps)
+                        tb_writer.add_scalar("golden/rep4_balanced", gp_summary["mean_rep4_balanced"], completed_steps)
+                        tb_writer.add_scalar("golden/distinct2_balanced", gp_summary["mean_distinct2_balanced"], completed_steps)
+                    if wandb_run is not None:
+                        wandb_run.log(
+                            {
+                                "golden/rep4_greedy": gp_summary["mean_rep4_greedy"],
+                                "golden/rep4_balanced": gp_summary["mean_rep4_balanced"],
+                                "golden/distinct2_balanced": gp_summary["mean_distinct2_balanced"],
+                            },
+                            step=completed_steps,
+                        )
+
             if milestone_hit:
                 milestone_saved = True
 
@@ -1688,6 +1893,23 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                     )
 
         if ctx.is_master:
+            export_dir: Path | None = None
+            if args.export_safetensors and not stopped_early:
+                best_ckpt_path = args.out_dir / "ckpt_best.pt"
+                if best_ckpt_path.is_file():
+                    best_ckpt = torch.load(best_ckpt_path, map_location="cpu", weights_only=False)
+                    raw_model.load_state_dict(strip_state_dict_prefixes(best_ckpt["model_state_dict"]))
+                export_dir = save_pretrained(
+                    raw_model,
+                    args.out_dir / "export_best",
+                    extra_metadata={
+                        "best_val_loss": best_val_loss if math.isfinite(best_val_loss) else None,
+                        "tokens_seen": tokens_seen,
+                        "git_commit": git_commit,
+                    },
+                )
+                print(f"[Export] Đã xuất mô hình safetensors an toàn tại {export_dir}")
+
             _sync_artifacts_to_hf(
                 [
                     args.out_dir / "ckpt_best.pt",
@@ -1707,6 +1929,7 @@ def train(argv: Sequence[str] | None = None) -> dict[str, Any]:
                 "stopped_early_reason": stopped_early_reason,
                 "train_time_sec": round(time.monotonic() - start_wall, 2),
                 "test_metrics": test_summary,
+                "export_dir": str(export_dir) if export_dir is not None else None,
             }
             manifest_path.write_text(
                 json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"

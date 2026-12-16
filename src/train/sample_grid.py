@@ -638,7 +638,7 @@ def plot_sampling_grid_summary(
     color_by_key = {key: color for key, _, color, _, _ in series_spec}
 
     legend_handles: list[Any] = []
-    for panel_idx, (axis, (title, items, xlabel, split_last)) in enumerate(zip(axes, panels)):
+    for panel_idx, (axis, (title, items, xlabel, split_last)) in enumerate(zip(axes, panels, strict=True)):
         present = [(name, lbl) for name, lbl in items if name in by_name]
         if not present:
             continue

@@ -1,0 +1,21 @@
+# Cấu hình Mini-GPT v2 hiện đại (~20.45M tham số, tương đương ngân sách tham số GPT-20M classic)
+# Kiến trúc: RMSNorm + RoPE + SwiGLU (hidden=1024 ≈ 8/3·d) + Weight Tying + SDPA
+# Lưu ý: Nếu Thành viên A mở rộng tokenizer thêm <|bos|> và <|system|>, cập nhật vocab_size: 16448.
+model_name: gpt-20m-modern
+scaling_point: 20M
+arch: modern
+description: Cấu hình Mini-GPT v2 tối ưu ngữ cảnh dài (block_size=512) với RMSNorm, RoPE, SwiGLU và SDPA.
+
+vocab_size: 16384
+block_size: 512
+n_layer: 8
+n_head: 6
+n_embd: 384
+ffn_hidden_size: 1024
+rope_theta: 10000.0
+dropout: 0.1
+bias: false
+norm_style: pre
+tie_weights: true
+scale_residual_init: true
+use_sdpa: true

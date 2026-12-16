@@ -7,7 +7,12 @@ của ``torch.nn`` và ``torch.nn.functional`` (không dùng ``nn.Transformer``)
 
 from __future__ import annotations
 
+import json
 import math
+import os
+import pickle
+import threading
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any
@@ -22,9 +27,17 @@ __all__ = [
     "MLP",
     "CausalSelfAttention",
     "GPTConfig",
+    "RMSNorm",
+    "SwiGLUMLP",
     "TransformerBlock",
+    "apply_rope",
+    "build_rope_cache",
     "load_gpt_from_checkpoint",
+    "load_pretrained",
+    "save_pretrained",
 ]
+
+_ARCH_CHOICES = ("classic", "modern")
 
 
 @dataclass
@@ -43,6 +56,12 @@ class GPTConfig:
         tie_weights: Có chia sẻ trọng số giữa ``wte`` và ``lm_head`` hay không.
         scale_residual_init: Có thu nhỏ std khởi tạo các lớp chiếu residual theo
             ``0.02 / sqrt(2 * n_layer)`` (GPT-2) hay giữ ``0.02`` chuẩn.
+        arch: ``"classic"`` (LayerNorm + GELU + Learned PE, tương thích checkpoint v1)
+            hoặc ``"modern"`` (RMSNorm + RoPE + SwiGLU).
+        rope_theta: Tần số cơ sở của RoPE (chỉ dùng khi ``arch="modern"``).
+        ffn_hidden_size: Số chiều ẩn của FFN; ``0`` = tự động (``4d`` cho classic,
+            ``8/3·d`` làm tròn lên bội 64 cho SwiGLU).
+        use_sdpa: Dùng ``F.scaled_dot_product_attention`` khi không cần trả trọng số attention.
     """
 
     vocab_size: int = 16384
@@ -55,6 +74,24 @@ class GPTConfig:
     norm_style: str = "pre"
     tie_weights: bool = True
     scale_residual_init: bool = True
+    arch: str = "classic"
+    rope_theta: float = 10000.0
+    ffn_hidden_size: int = 0
+    use_sdpa: bool = True
+
+    @property
+    def head_dim(self) -> int:
+        """Số chiều của mỗi attention head."""
+        return self.n_embd // self.n_head
+
+    @property
+    def ffn_dim(self) -> int:
+        """Số chiều ẩn thực tế của FFN sau khi giải quyết giá trị tự động."""
+        if self.ffn_hidden_size > 0:
+            return self.ffn_hidden_size
+        if self.arch == "modern":
+            return int(math.ceil((8 * self.n_embd / 3) / 64) * 64)
+        return 4 * self.n_embd
 
     def __post_init__(self) -> None:
         """Kiểm tra ràng buộc hợp lệ của các siêu tham số kiến trúc."""
@@ -80,6 +117,14 @@ class GPTConfig:
             raise ValueError(
                 f"norm_style phải là 'pre' hoặc 'post', nhận được '{self.norm_style}'."
             )
+        if self.arch not in _ARCH_CHOICES:
+            raise ValueError(f"arch phải là một trong {_ARCH_CHOICES}, nhận được '{self.arch}'.")
+        if self.arch == "modern" and self.head_dim % 2 != 0:
+            raise ValueError(f"RoPE cần head_dim chẵn, nhận được head_dim={self.head_dim}.")
+        if self.rope_theta <= 0:
+            raise ValueError(f"rope_theta phải > 0, nhận được {self.rope_theta}.")
+        if self.ffn_hidden_size < 0:
+            raise ValueError(f"ffn_hidden_size phải >= 0, nhận được {self.ffn_hidden_size}.")
 
     @classmethod
     def from_yaml(cls, path: str | Path) -> GPTConfig:
@@ -128,11 +173,59 @@ class GPTConfig:
         return asdict(self)
 
 
+class RMSNorm(nn.Module):
+    """Root-Mean-Square LayerNorm (Zhang & Sennrich, 2019): chỉ chuẩn hóa độ lớn, không trừ trung bình."""
+
+    def __init__(self, dim: int, eps: float = 1e-6) -> None:
+        """Khởi tạo trọng số tỷ lệ ``weight`` bằng 1."""
+        super().__init__()
+        self.eps = eps
+        self.weight = nn.Parameter(torch.ones(dim))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Tính ``x / rms(x) * weight`` ở FP32 rồi trả về đúng dtype đầu vào."""
+        xf = x.float()
+        normed = xf * torch.rsqrt(xf.pow(2).mean(dim=-1, keepdim=True) + self.eps)
+        return normed.type_as(x) * self.weight
+
+
+def _make_norm(config: GPTConfig) -> nn.Module:
+    """Tạo tầng chuẩn hóa theo kiến trúc: LayerNorm (classic) hoặc RMSNorm (modern)."""
+    if config.arch == "modern":
+        return RMSNorm(config.n_embd)
+    return nn.LayerNorm(config.n_embd, bias=config.bias)
+
+
+def build_rope_cache(
+    seq_len: int, head_dim: int, theta: float = 10000.0
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Tính bảng ``cos``/``sin`` cho Rotary Position Embedding (Su et al., 2021).
+
+    Returns:
+        Tuple ``(cos, sin)``, mỗi tensor shape ``(seq_len, head_dim // 2)`` kiểu FP32.
+    """
+    inv_freq = 1.0 / (theta ** (torch.arange(0, head_dim, 2, dtype=torch.float32) / head_dim))
+    positions = torch.arange(seq_len, dtype=torch.float32)
+    freqs = torch.outer(positions, inv_freq)
+    return freqs.cos(), freqs.sin()
+
+
+def apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
+    """Xoay cặp chiều ``(x1, x2)`` của ``x`` (B, H, T, hd) theo góc vị trí (kiểu GPT-NeoX)."""
+    half = x.size(-1) // 2
+    x1, x2 = x[..., :half], x[..., half:]
+    cos = cos.to(x.dtype)
+    sin = sin.to(x.dtype)
+    return torch.cat((x1 * cos - x2 * sin, x1 * sin + x2 * cos), dim=-1)
+
+
 class CausalSelfAttention(nn.Module):
     """Lớp Multi-Head Causal Self-Attention cài đặt tường minh từ ``torch.nn``.
 
     Sử dụng mặt nạ tam giác dưới cố định (``causal_mask``) để đảm bảo tại vị trí ``t``,
     mô hình chỉ chú ý tới các token ở vị trí ``<= t`` và không rò rỉ thông tin tương lai.
+    Khi không cần trả trọng số attention, dùng ``F.scaled_dot_product_attention``
+    (FlashAttention / Memory-Efficient kernel) để tiết kiệm bộ nhớ ``O(T^2)``.
     """
 
     def __init__(self, config: GPTConfig) -> None:
@@ -142,6 +235,8 @@ class CausalSelfAttention(nn.Module):
         self.n_embd = config.n_embd
         self.head_dim = config.n_embd // config.n_head
         self.block_size = config.block_size
+        self.use_sdpa = config.use_sdpa
+        self.use_rope = config.arch == "modern"
 
         # Chiếu gộp Q, K, V trong một phép nhân ma trận để tối ưu băng thông bộ nhớ
         self.c_attn = nn.Linear(config.n_embd, 3 * config.n_embd, bias=config.bias)
@@ -157,6 +252,11 @@ class CausalSelfAttention(nn.Module):
             torch.ones(config.block_size, config.block_size)
         ).view(1, 1, config.block_size, config.block_size)
         self.register_buffer("causal_mask", causal_mask)
+        if self.use_rope:
+            rope_cos, rope_sin = build_rope_cache(config.block_size, self.head_dim, config.rope_theta)
+            # persistent=False: không ghi vào state_dict, luôn tính lại khi khởi tạo
+            self.register_buffer("rope_cos", rope_cos, persistent=False)
+            self.register_buffer("rope_sin", rope_sin, persistent=False)
 
     def forward(
         self,
@@ -200,17 +300,49 @@ class CausalSelfAttention(nn.Module):
         k = k.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
         v = v.view(B, T, self.n_head, self.head_dim).transpose(1, 2)
 
+        past_len = past_kv[0].size(2) if past_kv is not None else 0
+        if past_len + T > self.block_size:
+            raise ValueError(
+                f"Tổng độ dài ngữ cảnh T_kv={past_len + T} vượt quá block_size={self.block_size}."
+            )
+
+        if self.use_rope:
+            # Xoay Q/K theo vị trí tuyệt đối [past_len, past_len + T); K trong cache đã được xoay sẵn
+            cos = self.rope_cos[past_len : past_len + T]
+            sin = self.rope_sin[past_len : past_len + T]
+            q = apply_rope(q, cos, sin)
+            k = apply_rope(k, cos, sin)
+
         if past_kv is not None:
             past_k, past_v = past_kv
             k = torch.cat((past_k, k), dim=2)  # (B, n_head, past_len + T, head_dim)
             v = torch.cat((past_v, v), dim=2)
 
         T_kv = k.size(2)
-        if T_kv > self.block_size:
-            raise ValueError(
-                f"Tổng độ dài ngữ cảnh T_kv={T_kv} vượt quá block_size={self.block_size}."
+        present_kv = (k, v)
+
+        if self.use_sdpa and not return_attn_weights:
+            # Căn mask đúng khi có KV-Cache: is_causal=True của PyTorch căn góc TRÊN-TRÁI,
+            # nên chỉ dùng khi past_len == 0; prefill theo khúc (past_len > 0, T > 1) cần mask tường minh.
+            attn_mask: torch.Tensor | None = None
+            is_causal = False
+            if T > 1 and past_len == 0:
+                is_causal = True
+            elif T > 1:
+                attn_mask = self.causal_mask[:, :, past_len : past_len + T, :T_kv].bool()
+            y = F.scaled_dot_product_attention(
+                q,
+                k,
+                v,
+                attn_mask=attn_mask,
+                dropout_p=self.attn_dropout.p if self.training else 0.0,
+                is_causal=is_causal,
             )
-        past_len = T_kv - T
+            y = y.transpose(1, 2).contiguous().view(B, T, C)
+            y = self.resid_dropout(self.c_proj(y))
+            if use_cache:
+                return y, present_kv
+            return y
 
         # Scaled dot-product scores: (B, n_head, T, head_dim) @ (B, n_head, head_dim, T_kv) -> (B, n_head, T, T_kv)
         att = (q @ k.transpose(-2, -1)) * (1.0 / math.sqrt(self.head_dim))
@@ -231,7 +363,6 @@ class CausalSelfAttention(nn.Module):
         # Chiếu đầu ra và residual dropout -> (B, T, n_embd)
         y = self.resid_dropout(self.c_proj(y))
 
-        present_kv = (k, v)
         if return_attn_weights and use_cache:
             return y, attn_weights, present_kv
         if return_attn_weights:
@@ -245,42 +376,55 @@ class MLP(nn.Module):
     """Mạng Feed-Forward hai tầng với hàm kích hoạt phi tuyến GELU cho mỗi token."""
 
     def __init__(self, config: GPTConfig) -> None:
-        """Khởi tạo mạng MLP mở rộng 4 lần chiều ẩn (``n_embd -> 4 * n_embd -> n_embd``)."""
+        """Khởi tạo mạng MLP với chiều ẩn ``config.ffn_dim`` (mặc định ``4 * n_embd``)."""
         super().__init__()
-        self.c_fc = nn.Linear(config.n_embd, 4 * config.n_embd, bias=config.bias)
+        hidden_dim = config.ffn_dim
+        self.c_fc = nn.Linear(config.n_embd, hidden_dim, bias=config.bias)
         self.gelu = nn.GELU()
-        self.c_proj = nn.Linear(4 * config.n_embd, config.n_embd, bias=config.bias)
+        self.c_proj = nn.Linear(hidden_dim, config.n_embd, bias=config.bias)
         # Đánh dấu phép chiếu residual để thu nhỏ std khởi tạo theo GPT-2
         self.c_proj._residual_proj = True
         self.dropout = nn.Dropout(config.dropout)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Lan truyền xuôi qua mạng MLP theo từng vị trí token.
-
-        Args:
-            x: Tensor đầu vào có shape ``(B, T, n_embd)``.
-
-        Returns:
-            Tensor đầu ra có shape ``(B, T, n_embd)``.
-        """
-        x = self.c_fc(x)     # (B, T, n_embd) -> (B, T, 4 * n_embd)
-        x = self.gelu(x)     # (B, T, 4 * n_embd)
-        x = self.c_proj(x)   # (B, T, 4 * n_embd) -> (B, T, n_embd)
+        """Lan truyền xuôi qua mạng MLP theo từng vị trí token."""
+        x = self.c_fc(x)     # (B, T, n_embd) -> (B, T, hidden_dim)
+        x = self.gelu(x)     # (B, T, hidden_dim)
+        x = self.c_proj(x)   # (B, T, hidden_dim) -> (B, T, n_embd)
         x = self.dropout(x)  # (B, T, n_embd)
         return x
 
 
-class TransformerBlock(nn.Module):
-    """Một khối Decoder-only Transformer hỗ trợ Pre-LayerNorm (mặc định) và Post-LayerNorm."""
+class SwiGLUMLP(nn.Module):
+    """Mạng Feed-Forward SwiGLU (Shazeer, 2020) cho kiến trúc ``arch="modern"``."""
 
     def __init__(self, config: GPTConfig) -> None:
-        """Khởi tạo hai nhánh chuẩn hóa + CausalSelfAttention và MLP."""
+        """Khởi tạo ba phép chiếu gate, up và down với chiều ẩn ``config.ffn_dim``."""
+        super().__init__()
+        hidden_dim = config.ffn_dim
+        self.w_gate = nn.Linear(config.n_embd, hidden_dim, bias=config.bias)
+        self.w_up = nn.Linear(config.n_embd, hidden_dim, bias=config.bias)
+        self.w_down = nn.Linear(hidden_dim, config.n_embd, bias=config.bias)
+        self.w_down._residual_proj = True
+        self.dropout = nn.Dropout(config.dropout)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Tính ``dropout(w_down(silu(w_gate(x)) * w_up(x)))``."""
+        gated = F.silu(self.w_gate(x)) * self.w_up(x)
+        return self.dropout(self.w_down(gated))
+
+
+class TransformerBlock(nn.Module):
+    """Một khối Decoder-only Transformer hỗ trợ Pre/Post-Norm và Classic/Modern."""
+
+    def __init__(self, config: GPTConfig) -> None:
+        """Khởi tạo hai nhánh chuẩn hóa + CausalSelfAttention và MLP/SwiGLU."""
         super().__init__()
         self.norm_style = config.norm_style
-        self.ln_1 = nn.LayerNorm(config.n_embd, bias=config.bias)
+        self.ln_1 = _make_norm(config)
         self.attn = CausalSelfAttention(config)
-        self.ln_2 = nn.LayerNorm(config.n_embd, bias=config.bias)
-        self.mlp = MLP(config)
+        self.ln_2 = _make_norm(config)
+        self.mlp: nn.Module = SwiGLUMLP(config) if config.arch == "modern" else MLP(config)
 
     def forward(
         self,
@@ -342,12 +486,14 @@ class GPT(nn.Module):
         self.config = config
 
         self.wte = nn.Embedding(config.vocab_size, config.n_embd)
-        self.wpe = nn.Embedding(config.block_size, config.n_embd)
+        self.wpe: nn.Embedding | None = (
+            nn.Embedding(config.block_size, config.n_embd) if config.arch == "classic" else None
+        )
         self.drop = nn.Dropout(config.dropout)
         self.blocks = nn.ModuleList(
             [TransformerBlock(config) for _ in range(config.n_layer)]
         )
-        self.ln_f = nn.LayerNorm(config.n_embd, bias=config.bias)
+        self.ln_f = _make_norm(config)
         self.lm_head = nn.Linear(config.n_embd, config.vocab_size, bias=False)
 
         # Weight Tying giữa ma trận token embedding và lớp dự đoán logits đầu ra (khi bật)
@@ -361,7 +507,7 @@ class GPT(nn.Module):
         """Khởi tạo trọng số theo chuẩn GPT-2 (Radford et al., 2019).
 
         - Linear và Embedding: ``Normal(0, 0.02)``; bias của Linear bằng ``0``.
-        - LayerNorm: ``weight = 1``, ``bias = 0``.
+        - LayerNorm / RMSNorm: ``weight = 1``, ``bias = 0``.
         - Phép chiếu residual (``_residual_proj = True``): thu nhỏ ``std`` theo
           ``0.02 / sqrt(2 * n_layer)`` khi ``scale_residual_init=True``.
         """
@@ -378,6 +524,8 @@ class GPT(nn.Module):
             nn.init.ones_(module.weight)
             if module.bias is not None:
                 nn.init.zeros_(module.bias)
+        elif isinstance(module, RMSNorm):
+            nn.init.ones_(module.weight)
 
     def forward(
         self,
@@ -438,12 +586,15 @@ class GPT(nn.Module):
                 f"Shape của targets {tuple(targets.shape)} phải khớp idx {tuple(idx.shape)}."
             )
 
-        # Tạo vector chỉ số vị trí [past_len, past_len + T) trên cùng thiết bị với idx
-        pos = torch.arange(past_len, past_len + T, dtype=torch.long, device=idx.device)
-
         tok_emb = self.wte(idx)  # (B, T, n_embd)
-        pos_emb = self.wpe(pos)  # (T, n_embd), tự broadcast theo chiều batch B
-        x = self.drop(tok_emb + pos_emb)  # (B, T, n_embd)
+        if self.wpe is not None:
+            # Tạo vector chỉ số vị trí [past_len, past_len + T) trên cùng thiết bị với idx
+            pos = torch.arange(past_len, past_len + T, dtype=torch.long, device=idx.device)
+            pos_emb = self.wpe(pos)  # (T, n_embd), tự broadcast theo chiều batch B
+            x = self.drop(tok_emb + pos_emb)  # (B, T, n_embd)
+        else:
+            # arch="modern" dùng RoPE xoay Q/K bên trong Attention nên không cộng wpe
+            x = self.drop(tok_emb)  # (B, T, n_embd)
 
         attn_weights_list: list[torch.Tensor] = []
         present_key_values: list[tuple[torch.Tensor, torch.Tensor]] = []
@@ -510,7 +661,7 @@ class GPT(nn.Module):
                 seen_ptrs.add(ptr)
                 total_params += param.numel()
 
-        if non_embedding:
+        if non_embedding and self.wpe is not None:
             total_params -= self.wpe.weight.numel()
 
         return total_params
@@ -722,39 +873,15 @@ class GPT(nn.Module):
                 else idx[:, -self.config.block_size :]
             )
             logits, _ = self(idx_cond)
-            if penalize_prompt:
-                next_logits = self._apply_repetition_penalty(
-                    logits[:, -1, :], idx_cond, repetition_penalty
-                )
-            elif prompt_len is None:
-                # Bước 1 khi penalize_prompt=False: chưa có token mới sinh nào -> không phạt prompt
-                next_logits = logits[:, -1, :]
-            else:
-                safe_prompt_len = max(0, int(prompt_len))
-                gen_tokens = idx[:, safe_prompt_len:]
-                if gen_tokens.size(1) == 0:
-                    next_logits = logits[:, -1, :]
-                else:
-                    seen_window = (
-                        gen_tokens
-                        if gen_tokens.size(1) <= self.config.block_size
-                        else gen_tokens[:, -self.config.block_size :]
-                    )
-                    next_logits = self._apply_repetition_penalty(
-                        logits[:, -1, :], seen_window, repetition_penalty
-                    )
-
-            if no_repeat_ngram_size >= 2:
-                if block_prompt_ngrams:
-                    ngram_source = idx_cond
-                elif prompt_len is None:
-                    ngram_source = idx[:, idx.size(1) :]
-                else:
-                    ngram_source = idx[:, max(0, int(prompt_len)) :]
-                if ngram_source.size(1) >= no_repeat_ngram_size:
-                    next_logits = self._apply_no_repeat_ngram_blocking(
-                        next_logits, ngram_source, no_repeat_ngram_size
-                    )
+            next_logits = self._adjust_next_logits(
+                logits[:, -1, :],
+                seq=idx,
+                prompt_len=idx.size(1) if prompt_len is None else prompt_len,
+                repetition_penalty=repetition_penalty,
+                no_repeat_ngram_size=no_repeat_ngram_size,
+                penalize_prompt=penalize_prompt,
+                block_prompt_ngrams=block_prompt_ngrams,
+            )
 
             if temperature <= 0.0:
                 probs = torch.zeros_like(next_logits)
@@ -771,6 +898,97 @@ class GPT(nn.Module):
             return top_probs, top_indices
         finally:
             self.train(was_training)
+
+    def _forward_decode_step(
+        self,
+        seq: torch.Tensor,
+        past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None,
+        use_cache: bool,
+    ) -> tuple[torch.Tensor, list[tuple[torch.Tensor, torch.Tensor]] | None]:
+        """Chạy một bước forward dùng KV-Cache trong ``block_size`` và cửa sổ trượt khi vượt."""
+        if use_cache and seq.size(1) <= self.config.block_size:
+            if past_key_values is None:
+                logits, _, next_past = self(seq, use_cache=True)  # type: ignore[misc]
+            else:
+                logits, _, next_past = self(  # type: ignore[misc]
+                    seq[:, -1:],
+                    past_key_values=past_key_values,
+                    use_cache=True,
+                )
+            return logits, next_past
+
+        idx_cond = (
+            seq if seq.size(1) <= self.config.block_size else seq[:, -self.config.block_size :]
+        )
+        logits, _ = self(idx_cond)  # type: ignore[misc]
+        return logits, None
+
+    def _adjust_next_logits(
+        self,
+        raw_next_logits: torch.Tensor,
+        seq: torch.Tensor,
+        prompt_len: int,
+        repetition_penalty: float,
+        no_repeat_ngram_size: int,
+        penalize_prompt: bool,
+        block_prompt_ngrams: bool,
+    ) -> torch.Tensor:
+        """Áp dụng Repetition Penalty (CTRL) và N-gram blocking dùng chung cho generate/stream."""
+        safe_prompt_len = max(0, int(prompt_len))
+        if penalize_prompt:
+            seen_window = (
+                seq
+                if seq.size(1) <= self.config.block_size
+                else seq[:, -self.config.block_size :]
+            )
+            next_logits = self._apply_repetition_penalty(
+                raw_next_logits, seen_window, repetition_penalty
+            )
+        else:
+            gen_tokens = seq[:, safe_prompt_len:]
+            if gen_tokens.size(1) == 0:
+                next_logits = raw_next_logits
+            else:
+                seen_window = (
+                    gen_tokens
+                    if gen_tokens.size(1) <= self.config.block_size
+                    else gen_tokens[:, -self.config.block_size :]
+                )
+                next_logits = self._apply_repetition_penalty(
+                    raw_next_logits, seen_window, repetition_penalty
+                )
+
+        if no_repeat_ngram_size >= 2:
+            if block_prompt_ngrams:
+                ngram_source = (
+                    seq
+                    if seq.size(1) <= self.config.block_size
+                    else seq[:, -self.config.block_size :]
+                )
+            else:
+                ngram_source = seq[:, safe_prompt_len:]
+            if ngram_source.size(1) >= no_repeat_ngram_size - 1:
+                next_logits = self._apply_no_repeat_ngram_blocking(
+                    next_logits, ngram_source, no_repeat_ngram_size
+                )
+        return next_logits
+
+    def _sample_next_token(
+        self,
+        next_logits: torch.Tensor,
+        temperature: float,
+        top_k: int | None,
+        top_p: float | None,
+        min_p: float | None,
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        """Lấy mẫu token tiếp theo từ ``next_logits`` đã lọc (trả ``probs=None`` khi Greedy)."""
+        if temperature <= 0.0:
+            return torch.argmax(next_logits, dim=-1, keepdim=True), None
+        scaled_logits = self._filter_sampling_logits(
+            next_logits, temperature, top_k, top_p, min_p=min_p
+        )
+        probs = F.softmax(scaled_logits, dim=-1)
+        return torch.multinomial(probs, num_samples=1), probs
 
     @torch.no_grad()
     def generate(
@@ -857,71 +1075,19 @@ class GPT(nn.Module):
             past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None
 
             for _ in range(max_new_tokens):
-                # Giữ tương đương tuyệt đối với Learned Positional Embedding khi vượt block_size:
-                # dùng KV-Cache khi tổng độ dài <= block_size, sau đó chuyển về cửa sổ trượt.
-                if use_cache and out.size(1) <= self.config.block_size:
-                    if past_key_values is None:
-                        logits, _, past_key_values = self(out, use_cache=True)  # type: ignore[misc]
-                    else:
-                        logits, _, past_key_values = self(  # type: ignore[misc]
-                            out[:, -1:],
-                            past_key_values=past_key_values,
-                            use_cache=True,
-                        )
-                else:
-                    past_key_values = None
-                    idx_cond = (
-                        out
-                        if out.size(1) <= self.config.block_size
-                        else out[:, -self.config.block_size :]
-                    )
-                    logits, _ = self(idx_cond)  # type: ignore[misc]
-
-                if penalize_prompt:
-                    seen_window = (
-                        out
-                        if out.size(1) <= self.config.block_size
-                        else out[:, -self.config.block_size :]
-                    )
-                    next_logits = self._apply_repetition_penalty(
-                        logits[:, -1, :], seen_window, repetition_penalty
-                    )
-                else:
-                    gen_tokens = out[:, prompt_len:]
-                    if gen_tokens.size(1) == 0:
-                        next_logits = logits[:, -1, :]
-                    else:
-                        seen_window = (
-                            gen_tokens
-                            if gen_tokens.size(1) <= self.config.block_size
-                            else gen_tokens[:, -self.config.block_size :]
-                        )
-                        next_logits = self._apply_repetition_penalty(
-                            logits[:, -1, :], seen_window, repetition_penalty
-                        )
-
-                if no_repeat_ngram_size >= 2:
-                    if block_prompt_ngrams:
-                        ngram_source = (
-                            out
-                            if out.size(1) <= self.config.block_size
-                            else out[:, -self.config.block_size :]
-                        )
-                    else:
-                        ngram_source = out[:, prompt_len:]
-                    next_logits = self._apply_no_repeat_ngram_blocking(
-                        next_logits, ngram_source, no_repeat_ngram_size
-                    )
-
-                if temperature <= 0.0:
-                    probs: torch.Tensor | None = None
-                    idx_next = torch.argmax(next_logits, dim=-1, keepdim=True)  # (B, 1)
-                else:
-                    scaled_logits = self._filter_sampling_logits(
-                        next_logits, temperature, top_k, top_p, min_p=min_p
-                    )
-                    probs = F.softmax(scaled_logits, dim=-1)
-                    idx_next = torch.multinomial(probs, num_samples=1)  # (B, 1)
+                logits, past_key_values = self._forward_decode_step(out, past_key_values, use_cache)
+                next_logits = self._adjust_next_logits(
+                    logits[:, -1, :],
+                    seq=out,
+                    prompt_len=prompt_len,
+                    repetition_penalty=repetition_penalty,
+                    no_repeat_ngram_size=no_repeat_ngram_size,
+                    penalize_prompt=penalize_prompt,
+                    block_prompt_ngrams=block_prompt_ngrams,
+                )
+                idx_next, probs = self._sample_next_token(
+                    next_logits, temperature, top_k, top_p, min_p
+                )
 
                 if return_step_stats and not bool(finished[0].item()):
                     chosen_id = int(idx_next[0, 0].item())
@@ -962,6 +1128,74 @@ class GPT(nn.Module):
 
         return (out, step_stats) if return_step_stats else out
 
+    @torch.no_grad()
+    def generate_stream(
+        self,
+        idx: torch.Tensor,
+        max_new_tokens: int,
+        temperature: float = 1.0,
+        top_k: int | None = None,
+        top_p: float | None = None,
+        eos_token_id: int | None = None,
+        use_cache: bool = True,
+        repetition_penalty: float = 1.0,
+        min_p: float | None = None,
+        no_repeat_ngram_size: int = 0,
+        penalize_prompt: bool = True,
+        block_prompt_ngrams: bool = False,
+        stop_event: threading.Event | None = None,
+        yield_eos: bool = False,
+    ) -> Iterator[int]:
+        """Generator ``yield`` từng ``token_id`` khi suy luận tự hồi quy (hỗ trợ KV-Cache và hủy)."""
+        if idx.dim() != 2 or idx.size(0) != 1 or idx.size(1) == 0:
+            raise ValueError(
+                f"generate_stream yêu cầu idx có shape (1, T) với T >= 1, nhận được {tuple(idx.shape)}."
+            )
+        if max_new_tokens < 0:
+            raise ValueError(f"max_new_tokens phải >= 0, nhận được {max_new_tokens}.")
+        self._validate_sampling_args(
+            top_k,
+            top_p,
+            repetition_penalty,
+            min_p=min_p,
+            no_repeat_ngram_size=no_repeat_ngram_size,
+        )
+        if max_new_tokens == 0:
+            return
+
+        out = idx.clone()
+        prompt_len = out.size(1)
+        was_training = self.training
+        self.eval()
+        past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None
+        try:
+            for _ in range(max_new_tokens):
+                if stop_event is not None and stop_event.is_set():
+                    break
+                logits, past_key_values = self._forward_decode_step(out, past_key_values, use_cache)
+                next_logits = self._adjust_next_logits(
+                    logits[:, -1, :],
+                    seq=out,
+                    prompt_len=prompt_len,
+                    repetition_penalty=repetition_penalty,
+                    no_repeat_ngram_size=no_repeat_ngram_size,
+                    penalize_prompt=penalize_prompt,
+                    block_prompt_ngrams=block_prompt_ngrams,
+                )
+                idx_next, _ = self._sample_next_token(
+                    next_logits, temperature, top_k, top_p, min_p
+                )
+                token_id = int(idx_next[0, 0].item())
+                out = torch.cat((out, idx_next), dim=1)
+
+                if eos_token_id is not None and token_id == eos_token_id:
+                    if yield_eos:
+                        yield token_id
+                    break
+                yield token_id
+        finally:
+            self.train(was_training)
+
 
 _STANDARD_HEADS_BY_EMBD = {
     64: 2,
@@ -1000,13 +1234,20 @@ def _coerce_gpt_config(raw_cfg: GPTConfig | dict[str, Any]) -> GPTConfig:
 
 
 def _infer_config_from_state_dict(state_dict: dict[str, Any]) -> GPTConfig:
-    """Suy luận ``GPTConfig`` trực tiếp từ kích thước tensor trong ``state_dict``."""
-    if "wte.weight" not in state_dict or "wpe.weight" not in state_dict:
-        raise ValueError(
-            "Checkpoint thiếu 'wte.weight' hoặc 'wpe.weight' nên không thể suy luận GPTConfig."
-        )
+    """Suy luận ``GPTConfig`` trực tiếp từ kích thước tensor trong ``state_dict`` (hỗ trợ cả classic và modern)."""
+    if "wte.weight" not in state_dict:
+        raise ValueError("Checkpoint thiếu 'wte.weight' nên không thể suy luận GPTConfig.")
     vocab_size, n_embd = (int(dim) for dim in state_dict["wte.weight"].shape)
-    block_size = int(state_dict["wpe.weight"].shape[0])
+
+    is_modern = ("wpe.weight" not in state_dict) or ("blocks.0.mlp.w_gate.weight" in state_dict)
+    arch = "modern" if is_modern else "classic"
+
+    if "wpe.weight" in state_dict:
+        block_size = int(state_dict["wpe.weight"].shape[0])
+    elif "blocks.0.attn.causal_mask" in state_dict:
+        block_size = int(state_dict["blocks.0.attn.causal_mask"].shape[-1])
+    else:
+        block_size = 512
 
     block_indices = [
         int(parts[1])
@@ -1021,7 +1262,18 @@ def _infer_config_from_state_dict(state_dict: dict[str, Any]) -> GPTConfig:
         raise ValueError("Không xác định được n_layer từ state_dict GPT.")
     n_layer = max(block_indices) + 1
 
-    bias = "blocks.0.ln_1.bias" in state_dict
+    bias = (
+        ("blocks.0.attn.c_attn.bias" in state_dict)
+        if is_modern
+        else ("blocks.0.ln_1.bias" in state_dict)
+    )
+    ffn_hidden_size = 0
+    if is_modern and "blocks.0.mlp.w_gate.weight" in state_dict:
+        ffn_hidden_size = int(state_dict["blocks.0.mlp.w_gate.weight"].shape[0])
+    tie_weights = ("lm_head.weight" not in state_dict) or torch.equal(
+        state_dict["lm_head.weight"], state_dict["wte.weight"]
+    )
+
     if n_embd in _STANDARD_HEADS_BY_EMBD:
         n_head = _STANDARD_HEADS_BY_EMBD[n_embd]
     elif n_embd % 64 == 0:
@@ -1038,15 +1290,114 @@ def _infer_config_from_state_dict(state_dict: dict[str, Any]) -> GPTConfig:
         n_head=n_head,
         n_embd=n_embd,
         bias=bias,
+        tie_weights=tie_weights,
+        arch=arch,
+        ffn_hidden_size=ffn_hidden_size,
     )
+
+
+def save_pretrained(
+    model: GPT,
+    output_dir: str | Path,
+    extra_metadata: dict[str, Any] | None = None,
+) -> Path:
+    """Xuất mô hình ``GPT`` ra ``model.safetensors`` (an toàn, không pickle) + ``config.json``.
+
+    Xử lý đúng Weight Tying bằng cách không ghi trùng tensor ``lm_head.weight`` nếu cùng bộ nhớ với ``wte.weight``.
+    """
+    try:
+        from safetensors.torch import save_file as save_safetensors_file
+    except ImportError as exc:
+        raise ImportError("Cần cài 'safetensors' để xuất mô hình an toàn.") from exc
+
+    out_path = Path(output_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+
+    raw_sd = _strip_checkpoint_prefixes(model.state_dict())
+    skip_lm_head = (
+        model.config.tie_weights
+        and "wte.weight" in raw_sd
+        and "lm_head.weight" in raw_sd
+        and raw_sd["lm_head.weight"].data_ptr() == raw_sd["wte.weight"].data_ptr()
+    )
+
+    tensors_to_save: dict[str, torch.Tensor] = {}
+    seen_ptrs: set[int] = set()
+    for key, tensor in raw_sd.items():
+        if skip_lm_head and key == "lm_head.weight":
+            continue
+        t_cpu = tensor.detach().cpu().contiguous()
+        if t_cpu.data_ptr() in seen_ptrs:
+            t_cpu = t_cpu.clone()
+        seen_ptrs.add(t_cpu.data_ptr())
+        tensors_to_save[key] = t_cpu
+
+    weights_tmp = out_path / "model.safetensors.tmp"
+    weights_final = out_path / "model.safetensors"
+    save_safetensors_file(tensors_to_save, str(weights_tmp), metadata={"format": "pt"})
+    os.replace(weights_tmp, weights_final)
+
+    cfg_payload = model.config.to_dict()
+    cfg_payload["model_type"] = "mini-gpt-vi"
+    if extra_metadata is not None:
+        cfg_payload["metadata"] = extra_metadata
+
+    cfg_tmp = out_path / "config.json.tmp"
+    cfg_final = out_path / "config.json"
+    cfg_tmp.write_text(json.dumps(cfg_payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(cfg_tmp, cfg_final)
+    return out_path
+
+
+def load_pretrained(
+    model_dir: str | Path,
+    map_location: str | torch.device = "cpu",
+) -> GPT:
+    """Nạp mô hình ``GPT`` từ thư mục hoặc tệp ``.safetensors`` (100% không dùng pickle)."""
+    try:
+        from safetensors.torch import load_file as load_safetensors_file
+    except ImportError as exc:
+        raise ImportError("Cần cài 'safetensors' để nạp mô hình safetensors.") from exc
+
+    target = Path(model_dir)
+    if target.is_dir():
+        weights_file = target / "model.safetensors"
+        cfg_file = target / "config.json"
+    elif target.is_file():
+        weights_file = target
+        cfg_file = target.parent / "config.json"
+    else:
+        raise FileNotFoundError(f"Không tìm thấy thư mục/tệp safetensors: {target}")
+
+    if not weights_file.is_file():
+        raise FileNotFoundError(f"Thiếu tệp trọng số safetensors: {weights_file}")
+
+    raw_sd = load_safetensors_file(str(weights_file), device=str(map_location))
+    state_dict = _strip_checkpoint_prefixes(raw_sd)
+
+    if cfg_file.is_file():
+        cfg_data = json.loads(cfg_file.read_text(encoding="utf-8"))
+        resolved_cfg = _coerce_gpt_config(cfg_data)
+    else:
+        resolved_cfg = _infer_config_from_state_dict(state_dict)
+
+    if resolved_cfg.tie_weights and "lm_head.weight" not in state_dict and "wte.weight" in state_dict:
+        state_dict["lm_head.weight"] = state_dict["wte.weight"]
+
+    model = GPT(resolved_cfg)
+    model.load_state_dict(state_dict, strict=True)
+    if resolved_cfg.tie_weights:
+        model.lm_head.weight = model.wte.weight
+    return model.to(map_location)
 
 
 def load_gpt_from_checkpoint(
     checkpoint_path: str | Path | None = None,
     map_location: str | torch.device = "cpu",
     config: GPTConfig | dict[str, Any] | None = None,
+    allow_unsafe_pickle: bool = True,
 ) -> GPT:
-    """Khởi tạo và nạp trọng số ``GPT`` từ checkpoint Pre-train hoặc SFT.
+    """Khởi tạo và nạp trọng số ``GPT`` từ ``safetensors`` hoặc checkpoint ``.pt`` Pre-train/SFT.
 
     Tương thích trực tiếp với hợp đồng ``--model-import src.models.gpt:load_gpt_from_checkpoint``
     trong ``src/train/sft.py`` của Thành viên A (gọi ``factory(checkpoint_path=..., map_location=...)``).
@@ -1056,10 +1407,21 @@ def load_gpt_from_checkpoint(
         return GPT(resolved_cfg).to(map_location)
 
     ckpt_file = Path(checkpoint_path)
+    if ckpt_file.is_dir() or ckpt_file.suffix.lower() == ".safetensors":
+        return load_pretrained(ckpt_file, map_location=map_location)
     if not ckpt_file.is_file():
         raise FileNotFoundError(f"Không tìm thấy checkpoint GPT: {ckpt_file}")
 
-    payload = torch.load(ckpt_file, map_location=map_location, weights_only=False)
+    try:
+        payload = torch.load(ckpt_file, map_location=map_location, weights_only=True)
+    except (pickle.UnpicklingError, RuntimeError, TypeError, ValueError) as exc:
+        if not allow_unsafe_pickle:
+            raise PermissionError(
+                f"Từ chối nạp tệp .pt chứa đối tượng pickle không an toàn ({ckpt_file}). "
+                "Hãy chuyển đổi sang safetensors bằng `python -m serving.export_safetensors`."
+            ) from exc
+        payload = torch.load(ckpt_file, map_location=map_location, weights_only=False)
+
     if not isinstance(payload, dict):
         raise TypeError(
             f"Định dạng checkpoint không hợp lệ (kỳ vọng dict, nhận được {type(payload)!r})."

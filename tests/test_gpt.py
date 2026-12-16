@@ -659,8 +659,8 @@ def test_repetition_penalty_in_generate_and_probs() -> None:
         single_prompt, temperature=1.0, top_n=config.vocab_size, repetition_penalty=1.5
     )
     seen_set = set(single_prompt[0].tolist())
-    base_map = {int(tid): float(pr) for tid, pr in zip(base_ids[0].tolist(), base_probs[0].tolist())}
-    pen_map = {int(tid): float(pr) for tid, pr in zip(pen_ids[0].tolist(), pen_probs[0].tolist())}
+    base_map = {int(tid): float(pr) for tid, pr in zip(base_ids[0].tolist(), base_probs[0].tolist(), strict=True)}
+    pen_map = {int(tid): float(pr) for tid, pr in zip(pen_ids[0].tolist(), pen_probs[0].tolist(), strict=True)}
     base_seen_mass = sum(base_map[tok_id] for tok_id in seen_set)
     pen_seen_mass = sum(pen_map[tok_id] for tok_id in seen_set)
     assert pen_seen_mass < base_seen_mass
@@ -838,7 +838,7 @@ def test_step_stats_parity_and_prompt_boundary_ngram_blocking() -> None:
     )
     assert torch.equal(out_s, out_nocache)
     assert len(stats_s) == len(stats_nocache)
-    for st_c, st_nc in zip(stats_s, stats_nocache):
+    for st_c, st_nc in zip(stats_s, stats_nocache, strict=True):
         assert int(st_c["step"]) == int(st_nc["step"])
         assert int(st_c["chosen_id"]) == int(st_nc["chosen_id"])
         assert int(st_c["top1_id"]) == int(st_nc["top1_id"])
@@ -863,7 +863,7 @@ def test_step_stats_parity_and_prompt_boundary_ngram_blocking() -> None:
         )
         prob_map = {
             int(tid): float(pr)
-            for tid, pr in zip(ids_ref[0].tolist(), probs_ref[0].tolist())
+            for tid, pr in zip(ids_ref[0].tolist(), probs_ref[0].tolist(), strict=True)
         }
         assert int(st["top1_id"]) == int(ids_ref[0, 0].item())
         assert math.isclose(float(st["top1_prob"]), float(probs_ref[0, 0].item()), abs_tol=1e-5)
