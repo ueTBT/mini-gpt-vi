@@ -1,0 +1,31 @@
+# Cấu hình phục vụ suy luận Mini-GPT Tiếng Việt (FastAPI + Docker)
+# Thứ tự ưu tiên tải: thư mục safetensors cục bộ -> tệp .pt cục bộ -> Hugging Face Hub.
+device: auto
+max_concurrency: 2
+acquire_timeout_sec: 15.0
+
+# Khuyến nghị đặt false sau khi đã chuyển toàn bộ checkpoint trên HF Hub sang safetensors
+# (chuyển đổi cục bộ bằng: python -m serving.export_safetensors --checkpoint ... --output-dir ...).
+allow_legacy_pt: true
+
+hf_repo_id: bach11/mini-gpt-vi
+tokenizer_path: checkpoints/export_sft/tokenizer.json
+tokenizer_hf_filename: tokenizer.json
+
+cors_origins:
+  - "*"
+
+models:
+  - id: mini-gpt-vi-sft
+    mode: chat
+    enabled: true
+    local_path: checkpoints/export_sft
+    hf_filename: ckpt_sft_best.pt
+    description: Mô hình Mini-GPT 20M đã tinh chỉnh SFT hỏi-đáp tiếng Việt.
+
+  - id: mini-gpt-vi-pretrain
+    mode: completion
+    enabled: true
+    local_path: checkpoints/export_pretrain
+    hf_filename: gpt_20m_ckpt_best.pt
+    description: Mô hình Mini-GPT 20M Pre-train viết tiếp văn bản tiếng Việt.

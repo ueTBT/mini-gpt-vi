@@ -1,0 +1,249 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Mini-GPT Tiếng Việt — Giao diện Suy luận</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css?v=2.2" />
+</head>
+<body>
+  <div class="app-shell" id="app-shell">
+    <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
+
+    <aside class="sidebar" id="sidebar" aria-label="Bảng điều khiển mô hình">
+      <div class="sidebar-header">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">MG</span>
+          <div>
+            <div class="brand-title">Mini-GPT Tiếng Việt</div>
+            <div class="brand-sub" id="health-status">Đang kiểm tra máy chủ...</div>
+          </div>
+        </div>
+        <button class="icon-btn mobile-only" id="close-sidebar-btn" type="button" aria-label="Đóng thanh bên">✕</button>
+      </div>
+
+      <div class="sidebar-scroll">
+        <section class="panel-group">
+          <label class="field-label" for="model-select">Chế độ &amp; Mô hình</label>
+          <div class="segmented" role="group" aria-label="Chế độ suy luận">
+            <button type="button" class="seg-btn active" data-mode="chat" id="btn-mode-chat">Hỏi đáp SFT</button>
+            <button type="button" class="seg-btn" data-mode="completion" id="btn-mode-completion">Viết tiếp</button>
+          </div>
+          <select id="model-select" class="select-input" aria-label="Chọn mô hình">
+            <option value="mini-gpt-vi-sft">mini-gpt-vi-sft</option>
+          </select>
+          <p class="hint-text" id="model-meta-line">Đang nạp thông tin kiến trúc...</p>
+        </section>
+
+        <section class="panel-group autotune-box">
+          <label class="toggle-row">
+            <input type="checkbox" id="toggle-autotune" checked />
+            <span><strong>Auto-Tune theo ngữ nghĩa prompt</strong></span>
+          </label>
+          <label class="toggle-row">
+            <input type="checkbox" id="toggle-rerank" />
+            <span>Chọn bản sát nghĩa nhất (Best-of-3)</span>
+          </label>
+          <label class="toggle-row" id="toggle-history-row" title="Mô hình 20M được huấn luyện SFT 1-lượt; tắt để mỗi câu hỏi xử lý độc lập, tránh chép lại câu trả lời cũ.">
+            <input type="checkbox" id="toggle-history" />
+            <span>Nhớ lịch sử hội thoại nhiều lượt</span>
+          </label>
+          <p class="autotune-note" id="autotune-status">
+            Đang bật Auto-Tune: tự động nhận diện Hỏi đáp / Giải thích / Viết tiếp để chỉnh tham số tối ưu.
+          </p>
+        </section>
+
+        <section class="panel-group">
+          <div class="group-row">
+            <span class="field-label">Cấu hình sinh chữ</span>
+            <button type="button" class="text-btn" id="reset-params-btn">Đặt lại</button>
+          </div>
+          <div class="preset-row" role="group" aria-label="Mẫu thông số nhanh">
+            <button type="button" class="preset-btn active" data-preset="balanced">Cân bằng</button>
+            <button type="button" class="preset-btn" data-preset="precise">Chính xác</button>
+            <button type="button" class="preset-btn" data-preset="creative">Sáng tạo</button>
+          </div>
+
+          <div class="slider-field">
+            <div class="slider-head">
+              <label for="param-temp">Nhiệt độ (Temperature)</label>
+              <output id="val-temp" for="param-temp">0.35</output>
+            </div>
+            <input id="param-temp" type="range" min="0" max="1.6" step="0.05" value="0.35" />
+          </div>
+
+          <div class="slider-field">
+            <div class="slider-head">
+              <label for="param-min-p">Ngưỡng Min-p</label>
+              <output id="val-min-p" for="param-min-p">0.10</output>
+            </div>
+            <input id="param-min-p" type="range" min="0" max="0.5" step="0.02" value="0.10" />
+          </div>
+
+          <div class="slider-field">
+            <div class="slider-head">
+              <label for="param-top-k">Top-k</label>
+              <output id="val-top-k" for="param-top-k">30</output>
+            </div>
+            <input id="param-top-k" type="range" min="1" max="200" step="1" value="30" />
+          </div>
+
+          <div class="slider-field">
+            <div class="slider-head">
+              <label for="param-top-p">Top-p (Nucleus)</label>
+              <output id="val-top-p" for="param-top-p">0.85</output>
+            </div>
+            <input id="param-top-p" type="range" min="0.1" max="1.0" step="0.05" value="0.85" />
+          </div>
+
+          <div class="slider-field">
+            <div class="slider-head">
+              <label for="param-rep">Phạt lặp (Repetition penalty)</label>
+              <output id="val-rep" for="param-rep">1.20</output>
+            </div>
+            <input id="param-rep" type="range" min="1.0" max="2.0" step="0.05" value="1.2" />
+          </div>
+
+          <div class="slider-field">
+            <div class="slider-head">
+              <label for="param-ngram">Chặn lặp N-gram</label>
+              <output id="val-ngram" for="param-ngram">3</output>
+            </div>
+            <input id="param-ngram" type="range" min="0" max="6" step="1" value="3" />
+          </div>
+
+          <div class="slider-field">
+            <div class="slider-head">
+              <label for="param-max-tokens">Độ dài tối đa (Token)</label>
+              <output id="val-max-tokens" for="param-max-tokens">96</output>
+            </div>
+            <input id="param-max-tokens" type="range" min="16" max="256" step="8" value="96" />
+          </div>
+        </section>
+
+        <section class="panel-group" id="system-prompt-group">
+          <label class="field-label" for="system-prompt">Chỉ dẫn hệ thống (tùy chọn)</label>
+          <textarea
+            id="system-prompt"
+            class="textarea-compact"
+            rows="2"
+            placeholder="Ví dụ: Trả lời ngắn gọn, đúng trọng tâm bằng tiếng Việt."
+          ></textarea>
+        </section>
+      </div>
+
+      <div class="sidebar-footer">
+        <button type="button" class="btn btn-secondary btn-block" id="new-chat-btn">Cuộc trò chuyện mới</button>
+        <a class="lab-link" id="gradio-lab-link" href="http://localhost:7860" target="_blank" rel="noopener noreferrer">
+          Mở phòng thí nghiệm Gradio (Attention &amp; Benchmark)
+        </a>
+      </div>
+    </aside>
+
+    <main class="workspace">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button type="button" class="icon-btn" id="toggle-sidebar-btn" aria-label="Bật/tắt thanh bên">☰</button>
+          <div class="topbar-title">
+            <span id="active-mode-label">Hội thoại tiếng Việt (SFT)</span>
+            <span class="badge-pill" id="active-model-badge">20M</span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button type="button" class="btn btn-ghost" id="open-inspect-btn">Soi token tiếp theo</button>
+        </div>
+      </header>
+
+      <section class="chat-scroll" id="chat-scroll" aria-live="polite">
+        <div class="chat-column" id="chat-column">
+          <div class="empty-state" id="empty-state">
+            <h1>Thử nghiệm trực tiếp Mini-GPT Tiếng Việt</h1>
+            <p class="lead">
+              Mô hình ngôn ngữ tự hồi quy huấn luyện trên ngữ liệu Wikipedia &amp; văn bản tiếng Việt.
+              Chọn câu gợi ý bên dưới hoặc nhập yêu cầu của bạn.
+            </p>
+            <div class="prompt-chips" id="prompt-chips"></div>
+          </div>
+          <div class="message-list" id="message-list"></div>
+        </div>
+      </section>
+
+      <footer class="composer-wrap">
+        <div class="composer-inner">
+          <div class="error-banner" id="error-banner" hidden role="alert">
+            <span id="error-text"></span>
+            <button type="button" class="text-btn" id="dismiss-error-btn">Đóng</button>
+          </div>
+          <form class="composer-form" id="composer-form">
+            <textarea
+              id="prompt-input"
+              class="composer-input"
+              rows="1"
+              placeholder="Nhập câu hỏi tiếng Việt (Enter để gửi, Shift+Enter xuống dòng)..."
+              aria-label="Nội dung tin nhắn hoặc đoạn văn mở đầu"
+            ></textarea>
+            <div class="composer-buttons">
+              <button type="button" class="btn btn-danger" id="stop-btn" hidden>Dừng tạo</button>
+              <button type="submit" class="btn btn-primary" id="send-btn">Gửi</button>
+            </div>
+          </form>
+        </div>
+      </footer>
+    </main>
+
+    <aside class="inspect-drawer" id="inspect-drawer" hidden aria-label="Soi xác suất và ghép từng token">
+      <div class="drawer-head">
+        <div>
+          <h2>Soi &amp; Ghép từng token tiếp theo</h2>
+          <p class="hint-text">Xem Top-10 ứng viên và bấm ghép từng từ hoặc nối Top-1 để xem mô hình dự đoán tiếp.</p>
+        </div>
+        <button type="button" class="icon-btn" id="close-inspect-btn" aria-label="Đóng ngăn soi">✕</button>
+      </div>
+      <div class="drawer-body">
+        <label class="field-label" for="inspect-input">Đoạn ngữ cảnh ban đầu</label>
+        <textarea
+          id="inspect-input"
+          class="textarea-compact"
+          rows="2"
+          placeholder="Ví dụ: Thủ đô của Việt Nam là"
+        ></textarea>
+        <label class="toggle-row">
+          <input type="checkbox" id="inspect-sft-template" />
+          <span>Bọc khuôn hỏi đáp SFT (&lt;|user|&gt;...&lt;|assistant|&gt;)</span>
+        </label>
+        <label class="toggle-row" title="Hiển thị xác suất softmax gốc ở T=1.0 (không cắt Min-p/Top-k/Top-p) để thấy rõ độ phân bổ Top-10 ứng viên.">
+          <input type="checkbox" id="inspect-raw-probs" checked />
+          <span>Xem phân phối xác suất gốc (T=1.0, không cắt lọc)</span>
+        </label>
+
+        <div class="drawer-actions-grid">
+          <button type="button" class="btn btn-primary" id="run-inspect-btn">Tính xác suất</button>
+          <button type="button" class="btn btn-secondary" id="step-top1-btn" disabled>Nối Top-1 &amp; soi tiếp</button>
+          <button type="button" class="btn btn-ghost" id="step-5-btn" disabled>Ghép nhanh 5 từ</button>
+          <button type="button" class="btn btn-ghost" id="step-undo-btn" disabled>Lùi 1 bước</button>
+          <button type="button" class="btn btn-ghost" id="step-reset-btn" disabled>Đặt lại</button>
+        </div>
+
+        <div class="inspect-preview-box" id="inspect-preview-box" hidden>
+          <div class="group-row">
+            <span class="field-label">Chuỗi đang ghép</span>
+            <span class="hint-text" id="inspect-meta"></span>
+          </div>
+          <div class="inspect-preview-text" id="inspect-preview-text">
+            <span id="inspect-prompt-span"></span><span class="inspect-gen-highlight" id="inspect-gen-span"></span>
+          </div>
+          <div class="inspect-trail" id="inspect-trail"></div>
+        </div>
+
+        <p class="hint-text" id="inspect-status-note">Bấm “Tính xác suất” hoặc chọn trực tiếp một token ứng viên bên dưới để ghép nối.</p>
+        <div class="candidate-list" id="candidate-list"></div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="./app.js?v=2.2"></script>
+</body>
+</html>
