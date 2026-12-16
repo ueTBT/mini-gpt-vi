@@ -2,7 +2,14 @@
 # Thứ tự ưu tiên tải: thư mục safetensors cục bộ -> tệp .pt cục bộ -> Hugging Face Hub.
 device: auto
 max_concurrency: 2
+max_queue_size: 8
+queue_timeout_s: 15.0
 acquire_timeout_sec: 15.0
+max_output_tokens: 256
+max_prompt_chars: 4096
+max_prompt_tokens: 1024
+retry_after_sec: 2
+auto_tune_enabled: true
 
 # Khuyến nghị đặt false sau khi đã chuyển toàn bộ checkpoint trên HF Hub sang safetensors
 # (chuyển đổi cục bộ bằng: python -m serving.export_safetensors --checkpoint ... --output-dir ...).

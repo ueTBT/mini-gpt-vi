@@ -1006,6 +1006,7 @@ class GPT(nn.Module):
         penalize_prompt: bool = True,
         block_prompt_ngrams: bool = False,
         return_step_stats: bool = False,
+        stop_event: threading.Event | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, list[dict[str, Any]]]:
         """Sinh tiếp chuỗi token theo cơ chế tự hồi quy (autoregressive decoding).
 
@@ -1075,6 +1076,8 @@ class GPT(nn.Module):
             past_key_values: list[tuple[torch.Tensor, torch.Tensor]] | None = None
 
             for _ in range(max_new_tokens):
+                if stop_event is not None and stop_event.is_set():
+                    break
                 logits, past_key_values = self._forward_decode_step(out, past_key_values, use_cache)
                 next_logits = self._adjust_next_logits(
                     logits[:, -1, :],

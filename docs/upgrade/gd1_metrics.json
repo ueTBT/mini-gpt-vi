@@ -1,0 +1,116 @@
+{
+  "environment": {
+    "timestamp_utc": "2026-12-16T16:29:13.153731+00:00",
+    "os": "Windows-11-10.0.26300-SP0",
+    "cpu": "Intel64 Family 6 Model 170 Stepping 4, GenuineIntel",
+    "logical_cores": 18,
+    "physical_cores": 14,
+    "ram_total_gb": 15.61,
+    "python_version": "3.13.5",
+    "torch_version": "2.14.0+cpu",
+    "cuda_available": false,
+    "git_branch": "b/upgrade-gd1-serving",
+    "git_commit": "81c77cc",
+    "weights_source": "real_checkpoint",
+    "model_id": "mini-gpt-vi-sft",
+    "model_arch": "classic",
+    "num_params": 20552064,
+    "block_size": 256,
+    "vocab_size": 16384,
+    "repeats": 5,
+    "max_new_tokens": 64,
+    "seed": 42
+  },
+  "prefill": {
+    "n": 25,
+    "min_ms": 6.89,
+    "mean_ms": 12.31,
+    "p50_ms": 9.53,
+    "p95_ms": 26.77,
+    "max_ms": 28.44,
+    "prompt_token_lengths": [
+      15,
+      18,
+      20,
+      28,
+      21
+    ]
+  },
+  "decode_greedy": {
+    "ttft": {
+      "n": 25,
+      "min_ms": 8.88,
+      "mean_ms": 10.87,
+      "p50_ms": 10.09,
+      "p95_ms": 14.07,
+      "max_ms": 15.75
+    },
+    "tpot": {
+      "n": 25,
+      "min_ms": 5.17,
+      "mean_ms": 6.01,
+      "p50_ms": 5.88,
+      "p95_ms": 7.19,
+      "max_ms": 7.57
+    },
+    "tokens_per_sec_mean": 163.22,
+    "tokens_per_sec_p50": 165.22,
+    "aggregate_tokens_per_sec": 167.21,
+    "total_generated_tokens": 1095,
+    "runs": 25
+  },
+  "best_of_3": {
+    "n": 10,
+    "min_ms": 116.42,
+    "mean_ms": 471.17,
+    "p50_ms": 527.18,
+    "p95_ms": 763.16,
+    "max_ms": 789.03,
+    "effective_tokens_per_sec": 82.14,
+    "total_winner_tokens": 387
+  },
+  "memory": {
+    "rss_before_load_mb": 230.1,
+    "rss_after_load_mb": 402.35,
+    "peak_rss_mb": 449.12
+  },
+  "health_under_load": {
+    "concurrency": 4,
+    "load_best_of": 1,
+    "load_http_status_counts": {
+      "200": 4
+    },
+    "health_errors": 0,
+    "health_idle_latency": {
+      "n": 10,
+      "min_ms": 4.34,
+      "mean_ms": 6.98,
+      "p50_ms": 5.08,
+      "p95_ms": 16.03,
+      "max_ms": 24.14
+    },
+    "health_latency": {
+      "n": 39,
+      "min_ms": 6.56,
+      "mean_ms": 10.83,
+      "p50_ms": 10.86,
+      "p95_ms": 13.51,
+      "max_ms": 23.45
+    },
+    "http_sse_ttft": {
+      "n": 4,
+      "min_ms": 79.79,
+      "mean_ms": 377.65,
+      "p50_ms": 174.63,
+      "p95_ms": 959.51,
+      "max_ms": 1081.57
+    }
+  },
+  "docker": {
+    "status": "ok",
+    "image": "mini-gpt-vi-api",
+    "size_bytes": 1735326031,
+    "size_mb": 1654.94,
+    "size_gb_si": 1.735
+  }
+}
