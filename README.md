@@ -2,7 +2,7 @@
 
 > **Đề tài 9 — Đồ án Môn Học sâu:** *Xây dựng và Đánh giá Mô hình Ngôn ngữ Nhỏ Mini-GPT Tiếng Việt Từ Đầu (20.55M tham số, BPE 16,384 từ vựng)*
 
-Dự án triển khai hoàn chỉnh quy trình xây dựng một mô hình ngôn ngữ Decoder-only Transformer tiếng Việt từ con số 0 (không sử dụng trọng số tiền huấn luyện hay lớp khối Transformer dựng sẵn): từ thu thập & làm sạch ngữ liệu Wikipedia tiếng Việt, huấn luyện bộ tách từ Byte-level BPE, tiền huấn luyện tự hồi quy trên GPU phân tán (`2× NVIDIA Tesla T4` DDP FP16), khảo sát định luật mở rộng (**Scaling Law** `1.3M–46M`, `8` mốc) và nghiên cứu phân rã kiến trúc (**Micro-Ablation** & **Vocab Ablation**), đối chứng định lượng với hai mô hình cơ sở (**3-gram Kneser-Ney** và **LSTM 2 tầng**), hậu huấn luyện theo chỉ dẫn (**SFT** trên `vi-alpaca`), trực quan hóa **Causal Attention Map**, đến ứng dụng **Demo Gradio 3 Tab** và kịch bản tái tạo thực nghiệm **`reproduce_results.sh`**.
+Dự án triển khai hoàn chỉnh quy trình xây dựng một mô hình ngôn ngữ Decoder-only Transformer tiếng Việt từ con số 0 (không sử dụng trọng số tiền huấn luyện hay lớp khối Transformer dựng sẵn): từ thu thập & làm sạch ngữ liệu Wikipedia tiếng Việt, huấn luyện bộ tách từ Byte-level BPE, tiền huấn luyện tự hồi quy trên GPU phân tán (`2× NVIDIA Tesla T4` DDP FP16), khảo sát định luật mở rộng (**Scaling Law** `1.3M–46M`, `8` mốc) và nghiên cứu phân rã kiến trúc (**Micro-Ablation** & **Vocab Ablation**), đối chứng định lượng với hai mô hình cơ sở (**3-gram Kneser-Ney** và **LSTM 2 tầng**), hậu huấn luyện theo chỉ dẫn (**SFT** trên `vi-alpaca`), trực quan hóa **Causal Attention Map**, đến ứng dụng **Demo Gradio 3 Tab** (`app.py`), kịch bản tái tạo thực nghiệm **`reproduce_results.sh`**, và **hệ thống triển khai v2 hoàn chỉnh** gồm **FastAPI SSE Streaming API** (tương thích OpenAI), **Giao diện Web Chat** (`web/`), xuất mô hình an toàn **`safetensors`**, tùy chọn kiến trúc **`arch="modern"`** (RMSNorm + RoPE + SwiGLU + SDPA), và đóng gói **Docker Compose**.
 
 ---
 
@@ -14,14 +14,15 @@ Dự án triển khai hoàn chỉnh quy trình xây dựng một mô hình ngôn
 4. [Kết quả Thực nghiệm Chính](#4-kết-quả-thực-nghiệm-chính)
 5. [Cấu trúc Mã nguồn](#5-cấu-trúc-mã-nguồn)
 6. [Hướng dẫn Cài đặt & Tái tạo Thực nghiệm (`reproduce_results.sh`)](#6-hướng-dẫn-cài-đặt--tái-tạo-thực-nghiệm-reproduce_resultssh)
-7. [Demo Tương tác Gradio 3 Tab (`app.py`)](#7-demo-tương-tác-gradio-3-tab-appy)
-8. [Tài liệu Đặc tả, Hồ sơ Nộp bài & Khai báo Công cụ AI](#8-tài-liệu-đặc-tả-hồ-sơ-nộp-bài--khai-báo-công-cụ-ai)
+7. [Hướng dẫn Chạy & Sử dụng Hệ thống v2 (Docker, FastAPI SSE & Web Chat UI)](#7-hướng-dẫn-chạy--sử-dụng-hệ-thống-v2-docker-fastapi-sse--web-chat-ui)
+8. [Demo Tương tác Gradio 3 Tab (`app.py`)](#8-demo-tương-tác-gradio-3-tab-apppy)
+9. [Tài liệu Đặc tả, Hồ sơ Nộp bài & Khai báo Công cụ AI](#9-tài-liệu-đặc-tả-hồ-sơ-nộp-bài--khai-báo-công-cụ-ai)
 
 ---
 
 ## 1. Thành viên Nhóm & Phân công Đóng góp
 
-- **Mã nhóm / Nhánh chính:** `[TODO: Điền mã nhóm — NhomXX]` | **Tỷ lệ đóng góp:** `33.3% / 33.3% / 33.3%`
+- **Đề tài 9 — Nhóm 3 thành viên** | **Tỷ lệ đóng góp:** `33.3% / 33.3% / 33.3%`
 
 | Vai trò | Thành viên & Tài khoản GitHub / Kaggle | Tỷ lệ | Phạm vi Module & Sản phẩm Chính |
 | :--- | :--- | :---: | :--- |
@@ -54,8 +55,8 @@ Tất cả cấu hình dùng chung bộ từ điển BPE `V = 16,384`, độ dà
 
 | Thành phần | Mức độ cài đặt | Chi tiết trong mã nguồn |
 | :--- | :--- | :--- |
-| Kiến trúc Transformer (`CausalSelfAttention`, `causal_mask`, `MLP`, `TransformerBlock`, `GPT`, KV-Cache) | **Tự cài đặt 100%** bằng lớp cơ sở `torch.nn` | Không gọi `nn.Transformer*`, `transformers.AutoModel`, hoặc `F.scaled_dot_product_attention` |
-| Chiến lược giải mã (`Greedy`, `Temperature`, `Top-k`, `Nucleus Top-p`, CTRL `Repetition Penalty`) | **Tự cài đặt 100%** | `GPT.generate()` và `GPT.predict_next_token_probs()` trong [src/models/gpt.py](src/models/gpt.py) |
+| Kiến trúc Transformer (`CausalSelfAttention`, `causal_mask`, `MLP`/`SwiGLUMLP`, `RMSNorm`, `RoPE`, `TransformerBlock`, `GPT`, KV-Cache) | **Tự cài đặt 100%** bằng lớp cơ sở `torch.nn` | Không gọi `nn.Transformer*` hay `transformers.AutoModel`. Toàn bộ các mốc thực nghiệm v1 ở Mục 4 dùng `arch="classic"` (công thức attention viết tay + LayerNorm + GELU + Learned PE); hệ thống v2 bổ sung tùy chọn `F.scaled_dot_product_attention` (tự động chuyển về công thức viết tay khi `return_attn_weights=True`), tùy chọn `arch="modern"` (`configs/gpt_20m_modern.yaml`), `GPT.generate_stream()` và xuất/nạp `safetensors` (`save_pretrained` / `load_pretrained`). |
+| Chiến lược giải mã (`Greedy`, `Temperature`, `Top-k`, `Nucleus Top-p`, CTRL `Repetition Penalty`) | **Tự cài đặt 100%** | `GPT.generate()`, `GPT.generate_stream()` và `GPT.predict_next_token_probs()` trong [src/models/gpt.py](src/models/gpt.py) |
 | Vòng lặp Pre-training, `Linear Warmup + Cosine Decay`, phân nhóm `weight_decay`, DDP shard & Watchdog | **Tự cài đặt 100%** | [src/train/train_lm.py](src/train/train_lm.py) |
 | Mô hình cơ sở 3-gram Interpolated Kneser-Ney & bộ đo PPL/BPC/Distinct-$n$/Rep-4 | **Tự cài đặt 100%** | [src/models/ngram_lm.py](src/models/ngram_lm.py), [src/eval/metrics.py](src/eval/metrics.py) |
 | Hạ tầng tính toán tensor, tự động vi phân, đọc `uint16`, tokenization, biểu đồ & giao diện | **Thư viện chuẩn** | `torch` (tensor/autograd/AMP/DDP), `tokenizers` (BPE), `numpy` (`memmap`), `matplotlib`, `gradio` |
@@ -212,12 +213,34 @@ Kết quả chấm mù 3 người chấm độc lập *(là 3 thành viên trong
 ```text
 mini-gpt-vi/
 ├── app.py                              # Ứng dụng Demo Gradio 3 Tab (Pre-train vs SFT, Top-N, Attention Map)
-├── reproduce_results.sh                # Kịch bản tái tạo toàn bộ quy trình A/B/C (chuẩn LF, +x)
-├── pyproject.toml                      # Khai báo package và phụ thuộc cốt lõi
-├── requirements.txt                    # Danh sách thư viện cài đặt (PyTorch, tokenizers, gradio, ...)
+├── compose.yaml                        # Docker Compose chạy trọn bộ 3 dịch vụ (api + web + lab)
+├── compose.gpu.yaml                    # Tùy chọn cấu hình NVIDIA GPU cho dịch vụ api
+├── .dockerignore                       # Loại trừ dữ liệu/checkpoint nặng khi build Docker image
+├── reproduce_results.sh                # Kịch bản tái tạo toàn bộ quy trình A/B/C & phục vụ (LF, +x)
+├── pyproject.toml                      # Khai báo package, extras [serving]/[demo]/[dev] và FastAPI entrypoint
+├── requirements.txt                    # Danh sách thư viện cài đặt (PyTorch, tokenizers<1.0, fastapi, gradio, ...)
+├── .github/workflows/ci.yml            # CI tự động chạy ruff, pytest, kiểm tra JS và Docker Compose
 ├── configs/
 │   ├── gpt_{1_3m,3m,6m,10m,14m,20m,27m,46m}.yaml # 5 mốc chuẩn + 3 mốc mở rộng Scaling Law (B)
-│   └── gpt_3m_vocab8k.yaml             # Cấu hình Pilot Vocab Ablation V=8,192 (A)
+│   ├── gpt_20m_modern.yaml             # Cấu hình v2: RMSNorm + RoPE + SwiGLU (block_size=512, ~20.45M params)
+│   ├── gpt_3m_vocab8k.yaml             # Cấu hình Pilot Vocab Ablation V=8,192 (A)
+│   └── serving.yaml                    # Cấu hình InferenceEngine, giới hạn đồng thời & nguồn model/HF Hub
+├── docker/
+│   ├── Dockerfile.api                  # Multi-stage CPU runtime (non-root) cho FastAPI API
+│   ├── Dockerfile.web                  # Nginx unprivileged phục vụ Web UI + reverse proxy SSE /v1/
+│   ├── Dockerfile.lab                  # Multi-stage runtime (non-root) cho Gradio Lab (app.py)
+│   └── nginx.conf                      # Cấu hình Nginx proxy không buffer cho Server-Sent Events
+├── serving/
+│   ├── api.py                          # FastAPI server OpenAI-compatible (/v1/chat/completions, /v1/generate, /v1/autotune, /health)
+│   ├── autotune.py                     # Phân loại ngữ nghĩa prompt & chấm điểm chọn lọc Best-of-3
+│   ├── engine.py                       # InferenceEngine (Semaphore, cắt lịch sử trái, Safetensors/HF Hub, Inspect từng bước)
+│   ├── schemas.py                      # Lược đồ Pydantic v2 cho request/response & SSE chunk
+│   ├── streaming.py                    # IncrementalUTF8Decoder chống vỡ dấu tiếng Việt khi stream từng token
+│   └── export_safetensors.py           # CLI chuyển đổi .pt -> model.safetensors + đối chiếu logits <= 1e-6
+├── web/
+│   ├── index.html                      # Giao diện Web Chat Tiếng Việt + ngăn Soi token tiếp theo
+│   ├── styles.css                      # Bố cục responsive & accessibility (tương phản cao, không phụ thuộc framework)
+│   └── app.js                          # Xử lý SSE ReadableStream, preset tham số & hủy luồng AbortController
 ├── docs/
 │   ├── 02_data_spec.md                 # Đặc tả dữ liệu, kiểm toán rò rỉ, BPE & SFT (A)
 │   ├── 04_training_spec.md             # Đặc tả kiến trúc, Pre-train, Scaling, Sampling & Demo (B)
@@ -242,7 +265,7 @@ mini-gpt-vi/
 │   ├── train/                          # train_lm.py (B), sample_grid.py (B), train_lstm.py (C), sft.py, sft_data.py, sft_eval.py & ablation_bpc.py (A)
 │   ├── eval/                           # metrics.py, eval_ngram.py, generate_eval.py, eval_prompts.json (50 câu)
 │   └── analysis/                       # plot_results.py, human_eval.py (C)
-└── tests/                              # 74 kiểm thử đơn vị & tích hợp (CPU)
+└── tests/                              # 85 kiểm thử đơn vị & tích hợp (CPU)
     ├── test_data_pipeline.py           # Làm sạch NFC, MinHash LSH, chia 90/5/5 không rò rỉ
     ├── test_tokenizer.py               # 4 special tokens, round-trip 100 câu, uint16 .bin
     ├── test_sft_masking.py             # Mặt nạ -100 SFT & khói CPU
@@ -251,7 +274,8 @@ mini-gpt-vi/
     ├── test_checkpoint.py              # DDP, memmap/RAM parity, atomic save & exact resume
     ├── test_sampling.py                # Data Gate, lưới 12 cấu hình, heatmap attention
     ├── test_app.py                     # Zero-Fabrication Gate, Auto-Tune v3, Best-of-4 filters, Tab 3 53-câu/sinh câu trả lời & 3 Tab Gradio
-    └── test_reproduce_script.py        # Kiểm chứng định dạng LF, cú pháp Bash và cờ CLI của reproduce_results.sh
+    ├── test_reproduce_script.py        # Kiểm chứng định dạng LF, cú pháp Bash và cờ CLI của reproduce_results.sh
+    └── test_v2_system.py               # Modern arch/SDPA, chunked KV-cache, Safetensors, UTF-8 stream & FastAPI SSE smoke test
 ```
 
 ---
@@ -268,7 +292,7 @@ pip install -r requirements.txt
 
 ### 6.2. Kiểm chứng nhanh trên mọi máy sạch (`verify`)
 
-Chạy một lệnh duy nhất để kiểm tra toàn bộ **74 unit tests**, self-test `metrics.py`, 4 luồng `--dry_run` của baselines/eval, tái tạo toàn bộ biểu đồ từ [results/](results/) vào thư mục tạm hệ thống (không làm bẩn repo) và đối chiếu bảng số liệu tổng hợp:
+Chạy một lệnh duy nhất để kiểm tra toàn bộ **85 unit tests**, self-test `metrics.py`, 4 luồng `--dry_run` của baselines/eval, tái tạo toàn bộ biểu đồ từ [results/](results/) vào thư mục tạm hệ thống (không làm bẩn repo) và đối chiếu đầy đủ bảng số liệu tổng hợp (gồm cả Scaling 8 mốc, Ablation đa seed và GPT-27M × 2 epochs):
 
 ```bash
 bash reproduce_results.sh
@@ -297,8 +321,8 @@ bash reproduce_results.sh --mode baselines --data-dir /kaggle/input/datasets/nxb
 # 4. (Thành viên B) Pre-train Mini-GPT 20M chính (2 epochs = 6,720 steps, DDP T4 x2)
 bash reproduce_results.sh --mode pretrain --data-dir /kaggle/input/datasets/nxb1102/mini-gpt-vi-data
 
-# 5. (Thành viên B) Chạy 5 mốc Scaling Law (3M..27M) & 4 biến thể Micro-Ablation 3M
-bash reproduce_results.sh --mode scaling --data-dir /kaggle/input/datasets/nxb1102/mini-gpt-vi-data
+# 5. (Thành viên B) Chạy Scaling Law (5 mốc mặc định, hoặc thêm --extended-scaling cho đủ 8 mốc) & 4 biến thể Micro-Ablation 3M
+bash reproduce_results.sh --mode scaling --extended-scaling --data-dir /kaggle/input/datasets/nxb1102/mini-gpt-vi-data
 bash reproduce_results.sh --mode ablation --data-dir /kaggle/input/datasets/nxb1102/mini-gpt-vi-data
 
 # 6. (Thành viên A) Instruction-Tuning SFT 3 epochs nạp trực tiếp checkpoint Pre-train GPT-20M
@@ -315,7 +339,146 @@ bash reproduce_results.sh --mode eval --hf-repo bach11/mini-gpt-vi
 
 ---
 
-## 7. Demo Tương tác Gradio 3 Tab (`app.py`)
+## 7. Hướng dẫn Chạy & Sử dụng Hệ thống v2 (Docker, FastAPI SSE & Web Chat UI)
+
+Hệ thống v2 đóng gói trọn vẹn hai mô hình thật (**Mini-GPT 20M Pre-train** và **Mini-GPT 20M SFT**) thành dịch vụ API chuẩn OpenAI hỗ trợ trả từng chữ (**Server-Sent Events**), đi kèm bộ **Auto-Tune theo ngữ nghĩa prompt + Best-of-3**, giao diện **Web Chat Tiếng Việt (`v2.2`)**, **Phòng thí nghiệm Gradio 3 Tab** và **Docker Compose**.
+
+### 7.1. Chạy nhanh bằng Docker Compose (Khuyên dùng)
+
+**Yêu cầu:** Máy đã cài Docker Desktop (hoặc Docker Engine + Compose v2) và có kết nối Internet ở lần chạy đầu để container tự tải `tokenizer.json` và trọng số từ [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi) vào volume `hf_cache`.
+
+```bash
+# Build 3 dịch vụ (api, web, lab) và khởi chạy ngầm ở trạng thái sẵn sàng
+docker compose up -d --build --wait
+
+# Kiểm tra trạng thái container (api, web và lab đều ở trạng thái healthy)
+docker compose ps
+```
+
+**Địa chỉ truy cập mặc định sau khi 3 container lên `healthy`:**
+- **Giao diện Web Chat Tiếng Việt (Nginx):** `http://localhost:8080`
+- **Phòng thí nghiệm Gradio 3 Tab (Attention & Benchmark):** `http://localhost:7860`
+- **Swagger UI / Tài liệu API tương tác:** `http://localhost:8000/docs`
+- **Kiểm tra sức khỏe dịch vụ:** `http://localhost:8000/health` (hoặc `http://localhost:8080/health`)
+
+**Tùy chọn mở rộng khi dùng Docker:**
+- **Chạy API với NVIDIA GPU (cần NVIDIA Container Toolkit):**
+  ```bash
+  docker compose -f compose.yaml -f compose.gpu.yaml up -d --build
+  ```
+- **Đổi cổng nếu máy đã bận `8000` / `8080` / `7860`:**
+  ```powershell
+  # Windows PowerShell
+  $env:API_PORT=8001; $env:WEB_PORT=8081; $env:LAB_PORT=7860; docker compose up -d --wait
+  ```
+  ```bash
+  # Linux / macOS / Git Bash
+  API_PORT=8001 WEB_PORT=8081 LAB_PORT=7860 docker compose up -d --wait
+  ```
+- **Dừng hệ thống (giữ lại volume `hf_cache` để lần sau không phải tải lại mô hình):**
+  ```bash
+  docker compose down
+  ```
+  *(Tránh dùng `docker compose down -v` nếu không muốn xóa bộ đệm trọng số đã tải về.)*
+
+### 7.2. Chạy trực tiếp bằng Python trên máy (Không cần Docker)
+
+1. **Cài đặt thư viện & kiểm tra môi trường Python (`>= 3.10`):**
+   ```bash
+   pip install -r requirements.txt
+   ```
+2. **(Khuyên dùng — Bảo mật & Nạp nhanh hơn) Chuyển checkpoint `.pt` sang `safetensors`:**
+   Lệnh dưới đây trích xuất riêng trọng số mô hình (giảm kích thước từ `~249 MB` `.pt` xuống **`~84.3 MB`** `model.safetensors`, loại bỏ hoàn toàn pickle) và tự động đối chiếu sai số logits (`<= 1e-6`):
+   ```bash
+   python -m serving.export_safetensors --checkpoint /path/to/ckpt_sft_best.pt --output-dir checkpoints/export_sft
+   python -m serving.export_safetensors --checkpoint /path/to/gpt_20m_ckpt_best.pt --output-dir checkpoints/export_pretrain
+   # Đặt kèm tokenizer.json vào checkpoints/export_sft/tokenizer.json
+   ```
+   Sau khi xuất cục bộ xong, bạn có thể đặt `allow_legacy_pt: false` trong [configs/serving.yaml](configs/serving.yaml).
+3. **Khởi chạy API + Web Chat UI trên một cổng duy nhất (`8000`):**
+   ```bash
+   uvicorn serving.api:app --host 127.0.0.1 --port 8000
+   # Hoặc qua kịch bản tái tạo:
+   bash reproduce_results.sh --mode serve --port 8000
+   ```
+   Mở trình duyệt tại **`http://127.0.0.1:8000`** để dùng Web Chat hoặc **`http://127.0.0.1:8000/docs`** để thử API. Khi chưa có `checkpoints/export_*`, hệ thống tự động tải và đệm từ `bach11/mini-gpt-vi`.
+
+### 7.3. Hướng dẫn sử dụng Giao diện Web Chat (`web/`)
+
+1. **Chọn chế độ suy luận (thanh bên trái):**
+   - **Hỏi đáp SFT (`mini-gpt-vi-sft`):** Tự động bọc khuôn `<|user|>...<|assistant|>`. Tùy chọn **Nhớ lịch sử hội thoại nhiều lượt** mặc định **TẮT** (do mô hình 20M được SFT 1-lượt trên `vi-alpaca`, tắt giúp mỗi câu hỏi xử lý độc lập và tránh lỗi chép lại câu trả lời cũ; khi bật, hệ thống tự cắt trái nếu vượt `block_size=256`). Hỗ trợ **Chỉ dẫn hệ thống**.
+   - **Viết tiếp (`mini-gpt-vi-pretrain`):** Nối tiếp đoạn văn bản tiếng Việt theo đúng văn phong tiền huấn luyện trên Wikipedia.
+2. **Auto-Tune & Chọn lọc ứng viên (`serving/autotune.py`):**
+   - **Auto-Tune theo ngữ nghĩa prompt:** Tự phân loại 5 dạng ý định (*Hỏi đáp*, *Tóm tắt & Suy luận*, *Giải thích*, *Viết đoạn văn*, *Viết tiếp*) qua `/v1/autotune` và đồng bộ tham số giải mã tối ưu.
+   - **Chọn bản sát nghĩa nhất (Best-of-3):** Sinh song song 3 ứng viên và chấm điểm loại lặp cụm, boilerplate Wikipedia/Alpaca, thưởng khớp từ khóa chủ đề và dừng EOS trọn câu.
+   - Hoặc chuyển sang 3 preset thủ công (**Cân bằng**, **Chính xác**, **Sáng tạo**) và thanh trượt `Nhiệt độ`, `Ngưỡng Min-p`, `Top-k`, `Top-p`, `Phạt lặp`, `Chặn lặp N-gram`, `Độ dài tối đa`.
+3. **Thao tác nhanh khi chat:** Nhấn `Enter` để gửi, `Shift + Enter` để xuống dòng, `Esc` hoặc nút **Dừng tạo** để ngắt sinh chữ tức thì. Dưới mỗi câu trả lời hiển thị số token, tốc độ `tok/s`, nhãn Auto-Tune, nút **Sao chép** và nút **Soi tiếp**.
+4. **Ngăn trượt "Soi & Ghép từng token tiếp theo":** Bấm **Soi token tiếp theo** ở góc trên bên phải để xem **Top-10 token ứng viên** (`POST /v1/inspect/next-tokens`). Ngăn này mặc định bật **Xem phân phối xác suất gốc (T=1.0, không cắt lọc)** để tránh hiệu ứng `100% / 0%` khi `Min-p` cắt mất ứng viên phụ, tự động nhận diện bật/tắt **Bọc khuôn hỏi đáp SFT** theo prompt nhập vào, đồng thời cho phép bấm trực tiếp vào bất kỳ token nào hoặc dùng **`Nối Top-1 & soi tiếp`**, **`Ghép nhanh 5 từ`**, **`Lùi 1 bước`**, **`Đặt lại`**.
+
+### 7.4. Hướng dẫn gọi API FastAPI (Chuẩn OpenAI & SSE Streaming)
+
+| Method | Endpoint | Chức năng |
+| :--- | :--- | :--- |
+| `GET` | `/health` | Trạng thái máy chủ (`ok`), thiết bị (`cpu`/`cuda`) và danh sách mô hình đã nạp |
+| `GET` | `/v1/models` | Thông tin kiến trúc (`arch`, `block_size`, `n_params`) của từng mô hình |
+| `POST` | `/v1/autotune` | Gợi ý bộ tham số giải mã tối ưu theo ngữ nghĩa câu prompt tiếng Việt |
+| `POST` | `/v1/chat/completions` | Hỏi đáp tương thích OpenAI; hỗ trợ `auto_tune`, `best_of`, `min_p` và `stream: true` (`data: [DONE]`) |
+| `POST` | `/v1/generate` | Sinh văn bản viết tiếp cho mô hình nền; hỗ trợ `auto_tune`, `best_of`, `min_p` và `stream: true/false` |
+| `POST` | `/v1/inspect/next-tokens` | Trả về Top-N token ứng viên tiếp theo và hỗ trợ ghép nối từng bước (`token_ids`, `append_token_id`) |
+
+**Ví dụ gọi nhanh bằng `curl` (trỏ tới cổng `8080` khi chạy Docker hoặc `8000` khi chạy trực tiếp):**
+
+```bash
+# 1. Hỏi đáp JSON hoàn chỉnh (không streaming)
+curl -X POST http://localhost:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "mini-gpt-vi-sft",
+    "messages": [{"role": "user", "content": "Thủ đô của Việt Nam là gì?"}],
+    "max_tokens": 64,
+    "temperature": 0.0,
+    "stream": false
+  }'
+
+# 2. Hỏi đáp SSE Streaming từng token (-N để tắt buffer của curl)
+curl -N -X POST http://localhost:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "mini-gpt-vi-sft",
+    "messages": [{"role": "user", "content": "Giới thiệu ngắn gọn về Vịnh Hạ Long."}],
+    "max_tokens": 96,
+    "temperature": 0.7,
+    "top_p": 0.9,
+    "repetition_penalty": 1.2,
+    "stream": true
+  }'
+
+# 3. Sinh văn bản viết tiếp (Pre-train base model)
+curl -X POST http://localhost:8080/v1/generate \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "mini-gpt-vi-pretrain",
+    "prompt": "Trí tuệ nhân tạo đang thay đổi",
+    "max_new_tokens": 64,
+    "temperature": 0.8,
+    "top_p": 0.9
+  }'
+```
+
+### 7.5. Kiểm thử xác minh & Xử lý sự cố thường gặp
+
+- **Chạy kiểm thử đầy đủ & lint mã nguồn:**
+  ```bash
+  pytest -q
+  ruff check src/models/gpt.py src/train/train_lm.py serving tests/test_v2_system.py
+  ```
+- **Sự cố 1 — `Bind for 127.0.0.1:8000 failed: port is already allocated`:** Máy đang có dịch vụ khác chiếm cổng `8000`/`8080`. Đổi cổng bằng `API_PORT=8001` và `WEB_PORT=8081` khi chạy `docker compose up`.
+- **Sự cố 2 — Container báo `Temporary failure in name resolution` khi tải từ Hugging Face:** File [compose.yaml](compose.yaml) đã cấu hình sẵn `dns: ["8.8.8.8", "1.1.1.1"]`; nếu vẫn lỗi do proxy công ty/mạng nội bộ, truyền `HF_ENDPOINT` hoặc mount volume chứa thư mục `safetensors`.
+- **Sự cố 3 — Lỗi `PermissionError` khi nạp tệp `.pt` cũ:** Xuất hiện khi bật `allow_legacy_pt: false` nhưng trỏ vào file `.pt` chứa đối tượng pickle (`rng_states`). Hãy chuyển sang `safetensors` bằng `python -m serving.export_safetensors` hoặc đặt `MINIGPT_ALLOW_LEGACY_PT=true` khi dùng tệp nguồn tin cậy trên HF Hub.
+
+---
+
+## 8. Demo Tương tác Gradio 3 Tab (`app.py`)
 
 Khởi chạy ứng dụng Demo cục bộ (tự động tải từ kho công khai [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi) hoặc đọc checkpoint Pre-train, Sau SFT và `tokenizer.json` cục bộ theo nguyên tắc Zero-Fabrication):
 
@@ -349,21 +512,20 @@ Hoặc dùng kịch bản tái tạo khi đã có sẵn tệp cục bộ: `bash 
 
 ---
 
-## 8. Tài liệu Đặc tả, Hồ sơ Nộp bài & Khai báo Công cụ AI
+## 9. Tài liệu Đặc tả, Hồ sơ Nộp bài & Khai báo Công cụ AI
 
-### 8.1. Tài liệu & Liên kết Theo dõi Dự án
+### 9.1. Tài liệu & Liên kết Theo dõi Dự án
 - **Đặc tả Dữ liệu & SFT (A):** [docs/02_data_spec.md](docs/02_data_spec.md)
 - **Đặc tả Mô hình, Huấn luyện, Sampling & Demo (B):** [docs/04_training_spec.md](docs/04_training_spec.md)
 - **Nhật ký Thực nghiệm Hợp nhất:** [docs/06_experiment_log.csv](docs/06_experiment_log.csv)
 - **Kho Trọng số & Tokenizer Công khai (Hugging Face Hub):** [https://huggingface.co/bach11/mini-gpt-vi](https://huggingface.co/bach11/mini-gpt-vi)
-- **Log Huấn luyện chia sẻ Giảng viên (TensorBoard / W&B):** `[TODO: Gắn link TensorBoard / Weights & Biases]`
-- **Video Demo Dự phòng (2–3 phút):** `[TODO: Gắn link Google Drive / YouTube Video Demo]`
-- **Báo cáo Cuối cùng chuẩn ACL (`NhomXX_DeTai09.pdf`):** `[TODO: Gắn link / tên file báo cáo sau khi xuất Overleaf]`
+- **Log Huấn luyện & Kết quả Audit Thực nghiệm:** Lưu trữ có cấu trúc trong [docs/06_experiment_log.csv](docs/06_experiment_log.csv) và [results/](results/); chạy `src.train.train_lm` xuất đầy đủ `metrics.csv`, `golden_samples.jsonl`, TensorBoard (`--log_dir`) và W&B (`--wandb`).
+- **Hồ sơ Nộp bài Môn học (Báo cáo ACL & Slide Thuyết trình):** Biên soạn theo template ACL tiếng Việt 8 trang trên Overleaf và nộp kèm tệp PDF theo quy định môn học.
 
-### 8.2. Khai báo Minh bạch Công cụ AI
-Trong quá trình thực hiện, nhóm có sử dụng trợ lý AI hỗ trợ sinh khung kiểm thử đơn vị (`tests/`), rà soát mã nguồn tĩnh (`ruff`), định dạng biểu đồ/LaTeX và soạn tài liệu hướng dẫn. Toàn bộ thiết kế kiến trúc lõi Mini-GPT, quyết định siêu tham số, quy trình xử lý dữ liệu không rò rỉ, chạy thực nghiệm trên GPU T4, kiểm chứng định lượng và phân tích lỗi trong báo cáo đều do các thành viên trực tiếp thực hiện, kiểm tra và làm chủ hoàn toàn.
+### 9.2. Khai báo Minh bạch Công cụ AI
+Trong quá trình thực hiện, nhóm có sử dụng trợ lý AI hỗ trợ sinh khung kiểm thử đơn vị (`tests/`), rà soát mã nguồn tĩnh (`ruff`), định dạng biểu đồ/LaTeX, soạn tài liệu hướng dẫn và đóng gói hạ tầng phục vụ suy luận v2 (`serving/`, `web/`, `docker/`). Toàn bộ thiết kế kiến trúc lõi Mini-GPT, quyết định siêu tham số, quy trình xử lý dữ liệu không rò rỉ, chạy thực nghiệm trên GPU T4, kiểm chứng định lượng và phân tích lỗi trong báo cáo đều do các thành viên trực tiếp thực hiện, kiểm tra và làm chủ hoàn toàn.
 
-### 8.3. Tài liệu Tham khảo Chính
+### 9.3. Tài liệu Tham khảo Chính
 - Vaswani et al. (2017). *Attention Is All You Need*. NeurIPS 2017.
 - Radford et al. (2019). *Language Models are Unsupervised Multitask Learners* (GPT-2 Pre-LN & Residual Scaling).
 - Holtzman et al. (2020). *The Curious Case of Neural Text Degeneration* (Nucleus Top-$p$ Sampling).

@@ -1,6 +1,6 @@
 # Đặc tả Kiến trúc, Huấn luyện và Cơ sở Lý thuyết — Mini-GPT Tiếng Việt (Thành viên B)
 
-> **Phạm vi tài liệu:** Đặc tả kỹ thuật của **Thành viên B (Model & Training Lead)** cho kho mã nguồn `ueTBT/mini-gpt-vi`, tuân thủ phân công trong `2.pdf`, `1.pdf`, `3.pdf` và quy tắc bất biến **Zero-Fabrication** (không tự bịa dữ liệu, không tự bịa số đo GPU trước khi thực nghiệm trên Kaggle).
+> **Phạm vi tài liệu:** Đặc tả kỹ thuật của **Thành viên B (Model & Training Lead)** cho kho mã nguồn `ueTBT/mini-gpt-vi`, tuân thủ yêu cầu Đề tài 9 môn Học sâu và quy tắc bất biến **Zero-Fabrication** (không tự bịa dữ liệu, không tự bịa số đo GPU trước khi thực nghiệm trên Kaggle).
 
 ---
 
@@ -8,7 +8,7 @@
 
 ### 1.1. Phân tách phần Tự cài đặt và Thư viện nền tảng
 
-Nhằm đáp ứng yêu cầu chấm điểm kỹ thuật của đồ án (*nêu rõ phần nào nhóm tự cài đặt từ đầu*), toàn bộ kiến trúc mô hình trong [`src/models/gpt.py`](../src/models/gpt.py) được xây dựng **tự cài đặt hoàn toàn** chỉ dựa trên các tầng nguyên thủy của PyTorch (`nn.Embedding`, `nn.Linear`, `nn.LayerNorm`, `nn.Dropout`, `nn.GELU`, `nn.ModuleList`, `F.softmax`, `F.cross_entropy`), **tuyệt đối không dùng** `nn.Transformer`, `nn.MultiheadAttention`, `F.scaled_dot_product_attention` đóng hộp hay các mô hình nạp sẵn từ `transformers`.
+Nhằm đáp ứng yêu cầu chấm điểm kỹ thuật của đồ án (*nêu rõ phần nào nhóm tự cài đặt từ đầu*), toàn bộ kiến trúc mô hình trong [`src/models/gpt.py`](../src/models/gpt.py) được xây dựng **tự cài đặt hoàn toàn** chỉ dựa trên các tầng nguyên thủy của PyTorch (`nn.Embedding`, `nn.Linear`, `nn.LayerNorm`, `nn.Dropout`, `nn.GELU`, `nn.ModuleList`, `F.softmax`, `F.cross_entropy`), **không dùng** `nn.Transformer`, `nn.MultiheadAttention` hay các mô hình nạp sẵn từ `transformers`. Toàn bộ thực nghiệm chính v1 (`arch="classic"`, `use_sdpa=False`) sử dụng đường tính Causal Self-Attention viết tay với buffer mặt nạ tam giác dưới `causal_mask`; phần mở rộng v2 bổ sung thêm tùy chọn `use_sdpa=True` (`F.scaled_dot_product_attention`, tự động chuyển về công thức viết tay khi `return_attn_weights=True`) và biến thể `arch="modern"` (`RMSNorm + RoPE + SwiGLU` trong [`configs/gpt_20m_modern.yaml`](../configs/gpt_20m_modern.yaml)), đã kiểm chứng tương đương số học (`< 1e-5`).
 
 Luồng xử lý của một thực thể `GPT(config)` gồm các khối tự cài đặt sau:
 
@@ -472,7 +472,7 @@ Biểu đồ chi tiết được lưu ở định dạng vector `.pdf` và ảnh
 
 Ứng dụng [`app.py`](../app.py) (`DemoEngine`, `build_demo`) cung cấp giao diện trực quan hóa tương tác đầy đủ cho phần thuyết trình và kiểm thử trên `gradio>=4.0.0` (đã xác minh chạy trên `gradio 6.33.0`):
 
-1. **Tab 1 — Sinh văn bản & So sánh Trước / Sau SFT:** Cho phép chọn nhanh từ 50 prompt chuẩn trong [`src/eval/eval_prompts.json`](../src/eval/eval_prompts.json), xem trực tiếp phân tách mảnh subword và số token so với `block_size=256` qua **BPE Token Inspector** (kèm xem trước chuỗi đã bọc `<|user|>...<|assistant|>`), nút **Đổi seed ngẫu nhiên**, hai nút chuyển nhanh **`Chuyển câu này sang Tab 2 soi xác suất`** và **`Chuyển sang Tab 3 soi Attention`**, chạy riêng lẻ hoặc so sánh song song *Trước SFT (Pre-train 20M)* và *Sau SFT (Instruction-tuned)* theo cùng `seed`. Hỗ trợ **Auto-Tune v3 & 5 Phong cách giải mã** (*Tự động*, *Chính xác*, *Mượt mà*, *Sáng tạo*, *Thủ công*): nạp **50 bộ tham số đã nâng cấp & xác minh thực tế cho từng câu `#01..#50`** (`36/50` cấu hình hiệu chỉnh trong `PROMPT_TUNED_PROFILES` đồng bộ cả `Seed tái lập` khi chọn từ Dropdown, giữ `block_prompt_ngrams=True` riêng cho nhóm viết tiếp `#01..#10`, đạt **`50/50 Rep-4 = 0.0000`**, **`39/50` dừng EOS (`37/40` SFT; khóa gọn `8..48` token trên 8 câu viết tiếp chống nhảy bài Wiki)** và **`mean Distinct-2 = 0.9974`** trên checkpoint 20M thật) và tự bật **Best-of-4 Batched Candidate Reranking** (`score_generated_candidate` kèm bộ lọc lặp cụm 2 từ `_has_short_phrase_stutter`, phạt nhảy đoạn `\n\n`/cụt câu, lọc câu nhại nghi vấn chưa trả lời, phạt boilerplate web lạc đề & thưởng cấu trúc danh sách — 100% PyTorch tự sinh không gắn đáp án mẫu) cho câu hỏi tự nhập ngoài 50 prompt chuẩn. Toàn bộ bộ kiểm thử `tests/test_app.py` (`15` tests) góp phần đưa tổng kiểm thử tự động toàn repo lên **`74/74` passed**. Xuất **bảng xác suất từng token đã sinh** (`P(TB)`) và tốc độ (`tok/s`), `Distinct-1/2`, `Rep-4` qua [`src/eval/metrics.py`](../src/eval/metrics.py).
+1. **Tab 1 — Sinh văn bản & So sánh Trước / Sau SFT:** Cho phép chọn nhanh từ 50 prompt chuẩn trong [`src/eval/eval_prompts.json`](../src/eval/eval_prompts.json), xem trực tiếp phân tách mảnh subword và số token so với `block_size=256` qua **BPE Token Inspector** (kèm xem trước chuỗi đã bọc `<|user|>...<|assistant|>`), nút **Đổi seed ngẫu nhiên**, hai nút chuyển nhanh **`Chuyển câu này sang Tab 2 soi xác suất`** và **`Chuyển sang Tab 3 soi Attention`**, chạy riêng lẻ hoặc so sánh song song *Trước SFT (Pre-train 20M)* và *Sau SFT (Instruction-tuned)* theo cùng `seed`. Hỗ trợ **Auto-Tune v3 & 5 Phong cách giải mã** (*Tự động*, *Chính xác*, *Mượt mà*, *Sáng tạo*, *Thủ công*): nạp **50 bộ tham số đã nâng cấp & xác minh thực tế cho từng câu `#01..#50`** (`36/50` cấu hình hiệu chỉnh trong `PROMPT_TUNED_PROFILES` đồng bộ cả `Seed tái lập` khi chọn từ Dropdown, giữ `block_prompt_ngrams=True` riêng cho nhóm viết tiếp `#01..#10`, đạt **`50/50 Rep-4 = 0.0000`**, **`39/50` dừng EOS (`37/40` SFT; khóa gọn `8..48` token trên 8 câu viết tiếp chống nhảy bài Wiki)** và **`mean Distinct-2 = 0.9974`** trên checkpoint 20M thật) và tự bật **Best-of-4 Batched Candidate Reranking** (`score_generated_candidate` kèm bộ lọc lặp cụm 2 từ `_has_short_phrase_stutter`, phạt nhảy đoạn `\n\n`/cụt câu, lọc câu nhại nghi vấn chưa trả lời, phạt boilerplate web lạc đề & thưởng cấu trúc danh sách — 100% PyTorch tự sinh không gắn đáp án mẫu) cho câu hỏi tự nhập ngoài 50 prompt chuẩn. Bộ kiểm thử tự động toàn repo đạt **`85/85` passed** (gồm `tests/test_app.py` và `tests/test_v2_system.py`). Xuất **bảng xác suất từng token đã sinh** (`P(TB)`) và tốc độ (`tok/s`), `Distinct-1/2`, `Rep-4` qua [`src/eval/metrics.py`](../src/eval/metrics.py).
 2. **Tab 2 — Xác suất Token Tiếp theo (Top-N) & Nối chuỗi Top-1:** Hỗ trợ Dropdown 50 prompt chuẩn, **BPE Token Inspector**, **Auto-Tune Tab 2** (tự động đồng bộ mô hình & khuôn SFT theo câu hỏi, giữ `RP=1.15` phần đã nối và `No-Repeat=3-gram`), gọi `GPT.predict_next_token_probs()` (`Top-p = 1.0`, kèm 3 preset và thanh `Temperature`, `Min-p`, `Repetition Penalty`, `No-Repeat N-gram`). Nút **`Nối token Top-1 và phân tích tiếp`** lưu trạng thái bằng chuỗi token ID thật (bảo toàn cả `\n` cuối dòng `↵` và thẻ `<|user|>/<|assistant|>`), đi kèm **Lịch sử nối Top-1**, **`Lùi 1 bước (Undo)`**, **`Đặt lại câu gốc (Reset)`**, chú thích ký hiệu `↵`/`·`/`<|endoftext|>`, khung `Giải thích:` cắt đuôi `0.00%` và chẩn đoán Pre-train.
 3. **Tab 3 — Bản đồ Attention Tiếng Việt:** Trích xuất `GPT(..., return_attn_weights=True)` qua `extract_attention_maps()` với **53 câu mẫu** (`3` câu Tuần 5 + đầy đủ **`50` prompt Tab 1**), cầu nối một bấm từ Tab 1, hoặc tự nhập bất kỳ prompt tiếng Việt nào; tự động vẽ lại tức thì khi chọn câu, đổi mô hình/khuôn SFT hoặc thả thanh trượt `(Layer, Head)`. Hỗ trợ nút **`Sinh câu trả lời & Soi Attention`** (`DemoEngine.generate_and_analyze_attention`) sinh câu trả lời thật bằng Auto-Tune v3 / Best-of-4 rồi vẽ ma trận Causal Attention tam giác dưới trên cả **Prompt + Câu trả lời** (hiển thị tới `44` token cuối không nhân đôi thẻ `<|user|>/<|assistant|>`), đồng thời giữ nguyên chuỗi câu trả lời đang soi khi đổi sang head khác (`L3·H1` từ ghép $t-1$, `L5·H5` ngữ cảnh xa, `L4·H5` neo BOS).
 4. **Cổng dữ liệu Zero-Fabrication & Nạp trọng số SFT thật:**
@@ -481,9 +481,25 @@ Biểu đồ chi tiết được lưu ở định dạng vector `.pdf` và ảnh
 
 ```bash
 # Chạy trực tiếp bằng kho Hugging Face Hub công khai (tự tải cả Pre-train, SFT & Tokenizer):
-C:\Users\Admin\miniconda3\python.exe -u d:\MINI_GPT\mini-gpt-vi\app.py --hf-repo bach11/mini-gpt-vi --host 127.0.0.1 --port 7860
+python -u app.py --hf-repo bach11/mini-gpt-vi --host 127.0.0.1 --port 7860
 
-# Hoặc chạy với tệp đã có sẵn trên máy:
-C:\Users\Admin\miniconda3\python.exe -u d:\MINI_GPT\mini-gpt-vi\app.py --pretrain-ckpt d:\MINI_GPT\gpt_20m_ckpt_best.pt --sft-ckpt d:\MINI_GPT\ckpt_sft_best.pt --tokenizer d:\MINI_GPT\tokenizer.json --host 127.0.0.1 --port 7860
+# Hoặc chạy với tệp checkpoint đã tải về máy:
+python -u app.py --pretrain-ckpt /path/to/gpt_20m_ckpt_best.pt --sft-ckpt /path/to/ckpt_sft_best.pt --tokenizer /path/to/tokenizer.json --host 127.0.0.1 --port 7860
 ```
+
+---
+
+## 7. Hệ thống Phục vụ Suy luận & Triển khai v2 (`serving/`, `web/`, `docker/`)
+
+Bên cạnh ứng dụng nghiên cứu Gradio 3 Tab ([`app.py`](../app.py)), hệ thống v2 bổ sung lớp triển khai tách biệt cho môi trường sản phẩm nhẹ và kiểm thử API chuẩn OpenAI:
+
+1. **Xuất & Nạp Trọng số An toàn (`safetensors`):**
+   - [`GPT.save_pretrained()`](../src/models/gpt.py) / [`GPT.load_pretrained()`](../src/models/gpt.py) và CLI [`serving/export_safetensors.py`](../serving/export_safetensors.py) tách riêng tensor trọng số ra `model.safetensors` (`~84.3 MB`, loại bỏ hoàn toàn pickle), giữ nguyên **Weight Tying** (`wte.weight.data_ptr() == lm_head.weight.data_ptr()`) và kiểm chứng sai số logits `<= 1e-6`.
+2. **Backend FastAPI & Streaming SSE (`serving/`):**
+   - [`serving/api.py`](../serving/api.py) + [`serving/engine.py`](../serving/engine.py) cung cấp `/health`, `/v1/models`, `/v1/autotune`, `/v1/chat/completions`, `/v1/generate` (hỗ trợ SSE qua `asyncio.Queue` + [`IncrementalUTF8Decoder`](../serving/streaming.py) chống vỡ dấu tiếng Việt) và `/v1/inspect/next-tokens` (ghép nối từng bước có `token_ids` và `append_token_id`).
+   - [`serving/autotune.py`](../serving/autotune.py) tự phân loại prompt (*Hỏi đáp*, *Tóm tắt & Suy luận*, *Giải thích*, *Viết đoạn văn*, *Viết tiếp*) và chấm điểm lọc ứng viên `Best-of-3` (loại câu mẫu Alpaca dịch máy, lỗi dấu nháy lẻ, lặp cụm, boilerplate Wikipedia).
+3. **Giao diện Web Chat Tiếng Việt (`web/`) & Docker Compose 3 Dịch vụ ([`compose.yaml`](../compose.yaml)):**
+   - Giao diện `v2.2` tách riêng công tắc **Nhớ lịch sử hội thoại nhiều lượt** (mặc định tắt cho SFT 1-lượt để tránh attention copy nguyên văn câu trả lời trước), bộ trượt `Min-p`/`Top-k`/`Top-p` và ngăn **Soi & Ghép từng token tiếp theo** (mặc định hiển thị xác suất softmax gốc `T=1.0` không bị cắt lọc và tự nhận diện khuôn SFT).
+   - Khởi chạy trọn bộ 3 container `healthy` (`api`, `web` Nginx proxy SSE, `lab` Gradio 3 Tab) bằng lệnh `docker compose up -d --build --wait` (hoặc `uvicorn serving.api:app` / `bash reproduce_results.sh --mode serve`).
+
 
