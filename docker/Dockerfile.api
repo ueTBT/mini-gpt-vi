@@ -1,5 +1,14 @@
 # syntax=docker/dockerfile:1
 
+FROM node:22-alpine AS web-builder
+
+WORKDIR /build/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
+
 FROM python:3.11.11-slim AS builder
 
 ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cpu
@@ -48,6 +57,7 @@ COPY --chown=appuser:appuser src/tokenizer/bpe.py src/tokenizer/bpe.py
 COPY --chown=appuser:appuser serving/ serving/
 COPY --chown=appuser:appuser configs/serving.yaml configs/serving.yaml
 COPY --chown=appuser:appuser web/ web/
+COPY --from=web-builder --chown=appuser:appuser /build/web/dist/ web/dist/
 
 RUN mkdir -p /home/appuser/.cache/huggingface /app/checkpoints && \
     chown -R appuser:appuser /home/appuser /app/checkpoints

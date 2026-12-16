@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import threading
 from pathlib import Path
 
@@ -411,14 +412,20 @@ def test_end_to_end_smoke_train_export_stream_and_fastapi_sse(tmp_path: Path) ->
         r_web = client.get("/")
         assert r_web.status_code == 200
         assert "Mini-GPT Tiếng Việt" in r_web.text
-        assert "toggle-history" in r_web.text
-        assert "inspect-raw-probs" in r_web.text
-        assert "app.js?v=2.3" in r_web.text
-        assert "dashboard.html" in r_web.text
-        assert client.get("/styles.css").status_code == 200
-        assert client.get("/app.js").status_code == 200
-        assert client.get("/dashboard.html").status_code == 200
+        assert "fonts.googleapis.com" not in r_web.text
+        bundle_match = re.search(r'src=["\']\.?(/assets/[^"\']+\.js)["\']', r_web.text)
+        css_match = re.search(r'href=["\']\.?(/assets/[^"\']+\.css)["\']', r_web.text)
+        assert bundle_match is not None and css_match is not None
+        r_js = client.get(bundle_match.group(1))
+        assert r_js.status_code == 200
+        assert "toggle-history" in r_js.text
+        assert "dashboard.html" in r_js.text
+        assert client.get(css_match.group(1)).status_code == 200
+        r_dash = client.get("/dashboard.html")
+        assert r_dash.status_code == 200
+        assert "fonts.googleapis.com" not in r_dash.text
         assert client.get("/dashboard.js").status_code == 200
+        assert client.get("/dashboard.css").status_code == 200
 
         # Non-stream generate
         r_gen = client.post(

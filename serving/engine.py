@@ -18,6 +18,7 @@ import torch
 import yaml
 from tokenizers import Tokenizer
 
+from serving.attention import extract_attention_for_tokens
 from serving.autotune import recommend_autotune, score_candidate
 from serving.metrics import MetricsRegistry
 from serving.streaming import IncrementalUTF8Decoder
@@ -239,6 +240,7 @@ class ServingConfig:
     max_output_tokens: int = 256
     max_prompt_chars: int = 4096
     max_prompt_tokens: int = 1024
+    max_attention_tokens: int = 64
     auto_tune_enabled: bool = True
     compile_decode: bool = False
     quantization: str = "none"
@@ -299,6 +301,9 @@ class ServingConfig:
         max_prompt_tokens = int(
             os.environ.get("MINIGPT_MAX_PROMPT_TOKENS", raw.get("max_prompt_tokens", 1024))
         )
+        max_attention_tokens = int(
+            os.environ.get("MINIGPT_MAX_ATTENTION_TOKENS", raw.get("max_attention_tokens", 64))
+        )
         auto_tune_env = os.environ.get("MINIGPT_AUTO_TUNE_ENABLED")
         auto_tune_enabled = (
             auto_tune_env.strip().lower() not in _ENV_FALSE
@@ -335,6 +340,7 @@ class ServingConfig:
             max_output_tokens=max(1, max_output_tokens),
             max_prompt_chars=max(16, max_prompt_chars),
             max_prompt_tokens=max(16, max_prompt_tokens),
+            max_attention_tokens=max(4, max_attention_tokens),
             auto_tune_enabled=auto_tune_enabled,
             compile_decode=compile_decode,
             quantization=quantization,
@@ -482,6 +488,7 @@ class InferenceEngine:
         max_output_tokens: int = 256,
         max_prompt_chars: int = 4096,
         max_prompt_tokens: int = 1024,
+        max_attention_tokens: int = 64,
         auto_tune_enabled: bool = True,
         compile_decode: bool = False,
         quantization: str = "none",
@@ -500,6 +507,7 @@ class InferenceEngine:
         self.max_output_tokens = max(1, int(max_output_tokens))
         self.max_prompt_chars = max(16, int(max_prompt_chars))
         self.max_prompt_tokens = max(16, int(max_prompt_tokens))
+        self.max_attention_tokens = max(4, int(max_attention_tokens))
         self.auto_tune_enabled = bool(auto_tune_enabled)
         self.compile_decode = bool(compile_decode)
         self.quantization = str(quantization or "none")
@@ -567,6 +575,7 @@ class InferenceEngine:
         max_output_tokens: int = 256,
         max_prompt_chars: int = 4096,
         max_prompt_tokens: int = 1024,
+        max_attention_tokens: int = 64,
         auto_tune_enabled: bool = True,
         compile_decode: bool = False,
         quantization: str = "none",
@@ -611,6 +620,7 @@ class InferenceEngine:
             max_output_tokens=max_output_tokens,
             max_prompt_chars=max_prompt_chars,
             max_prompt_tokens=max_prompt_tokens,
+            max_attention_tokens=max_attention_tokens,
             auto_tune_enabled=auto_tune_enabled,
             compile_decode=compile_decode,
             quantization=quantization,
@@ -681,6 +691,7 @@ class InferenceEngine:
             max_output_tokens=resolved_cfg.max_output_tokens,
             max_prompt_chars=resolved_cfg.max_prompt_chars,
             max_prompt_tokens=resolved_cfg.max_prompt_tokens,
+            max_attention_tokens=resolved_cfg.max_attention_tokens,
             auto_tune_enabled=resolved_cfg.auto_tune_enabled,
             compile_decode=resolved_cfg.compile_decode,
             quantization=resolved_cfg.quantization,
@@ -716,6 +727,66 @@ class InferenceEngine:
     def recommend_autotune_for_prompt(self, prompt: str, mode: str = "auto") -> dict[str, Any]:
         """Phân tích ý định câu prompt tiếng Việt và gợi ý bộ tham số giải mã sát ngữ nghĩa."""
         return recommend_autotune(prompt, mode=mode).to_dict()
+
+    def _format_token_label(self, tid: int) -> str:
+        """Giải mã nhãn an toàn cho từng token đơn lẻ kể cả khi cắt giữa chuỗi UTF-8."""
+        piece = self._tokenizer.decode([int(tid)], skip_special_tokens=False)
+        if "\ufffd" in piece or not piece:
+            raw_tok = self._tokenizer.id_to_token(int(tid))
+            return raw_tok if raw_tok is not None else f"#{tid}"
+        return piece
+
+    def _build_token_info(
+        self,
+        tid: int,
+        prob: float,
+        cands: Sequence[tuple[int, float]],
+    ) -> dict[str, Any]:
+        """Đóng gói ``TokenStepInfo`` cho phản hồi SSE token steering."""
+        return {
+            "token_id": int(tid),
+            "token": self._format_token_label(int(tid)),
+            "probability": round(float(prob), 6),
+            "top_candidates": [
+                {
+                    "token_id": int(cid),
+                    "token": self._format_token_label(int(cid)),
+                    "probability": round(float(cprob), 6),
+                    "is_eos": bool(self._eos_token_id is not None and int(cid) == self._eos_token_id),
+                }
+                for cid, cprob in cands
+            ],
+        }
+
+    def validate_prefix_token_ids(
+        self,
+        model_id: str,
+        prefix_token_ids: Sequence[Any],
+        max_new_tokens: int,
+    ) -> tuple[list[int], bool]:
+        """Xác thực chặt ``prefix_token_ids`` (``0 <= id < vocab_size`` & ``len <= block_size``)."""
+        self.validate_output_tokens(max_new_tokens)
+        model = self.get_model(model_id)
+        raw_list = list(prefix_token_ids)
+        if not raw_list:
+            raise ValueError("prefix_token_ids không được rỗng.")
+        if len(raw_list) > model.config.block_size:
+            raise ValueError(
+                f"Độ dài prefix_token_ids ({len(raw_list)}) vượt quá block_size={model.config.block_size}."
+            )
+        vocab_size = int(model.config.vocab_size)
+        validated: list[int] = []
+        for raw_tid in raw_list:
+            if isinstance(raw_tid, bool) or not isinstance(raw_tid, int):
+                raise TypeError(
+                    f"prefix_token_ids phải chứa số nguyên hợp lệ, nhận được {raw_tid!r}."
+                )
+            if raw_tid < 0 or raw_tid >= vocab_size:
+                raise ValueError(
+                    f"Token ID trong prefix_token_ids ({raw_tid}) ngoài phạm vi [0, {vocab_size - 1}]."
+                )
+            validated.append(int(raw_tid))
+        return validated, False
 
     def encode_prompt_for_completion(
         self, model_id: str, prompt: str, max_new_tokens: int
@@ -787,10 +858,12 @@ class InferenceEngine:
         best_of: int = 1,
         source_prompt: str = "",
         candidate_category: str = "qa",
+        return_token_probs: bool = False,
+        top_logprobs: int = 5,
         stop_event: threading.Event | None = None,
         _slot_acquired: bool = False,
     ) -> Iterator[dict[str, Any]]:
-        """Luồng sinh dùng chung cho cả ``stream_generate`` và ``stream_chat`` (hỗ trợ Best-of-N)."""
+        """Luồng sinh dùng chung cho cả ``stream_generate`` và ``stream_chat`` (hỗ trợ Best-of-N & Token Probs)."""
         if not _slot_acquired:
             self._gate.acquire_sync()
 
@@ -798,6 +871,7 @@ class InferenceEngine:
         first_token_at: float | None = None
         generated_count = 0
         finish_reason = "length"
+        best_of_winner: dict[str, Any] | None = None
         decoder = IncrementalUTF8Decoder(self._tokenizer, skip_special_tokens=True)
 
         try:
@@ -806,22 +880,50 @@ class InferenceEngine:
 
             with torch.inference_mode():
                 if not use_rerank:
-                    for token_id in model.generate_stream(
-                        idx,
-                        max_new_tokens=max_new_tokens,
-                        temperature=temperature,
-                        top_k=top_k,
-                        top_p=top_p,
-                        eos_token_id=self._eos_token_id,
-                        use_cache=use_cache,
-                        repetition_penalty=repetition_penalty,
-                        min_p=min_p,
-                        no_repeat_ngram_size=no_repeat_ngram_size,
-                        penalize_prompt=penalize_prompt,
-                        block_prompt_ngrams=block_prompt_ngrams,
-                        stop_event=stop_event,
-                        yield_eos=True,
-                    ):
+                    step_iter: Iterator[tuple[int, float | None, list[tuple[int, float]] | None]]
+                    if return_token_probs:
+                        step_iter = (
+                            (tid, cprob, cands)
+                            for tid, cprob, cands in model.generate_stream_with_probs(
+                                idx,
+                                max_new_tokens=max_new_tokens,
+                                temperature=temperature,
+                                top_k=top_k,
+                                top_p=top_p,
+                                eos_token_id=self._eos_token_id,
+                                use_cache=use_cache,
+                                repetition_penalty=repetition_penalty,
+                                min_p=min_p,
+                                no_repeat_ngram_size=no_repeat_ngram_size,
+                                penalize_prompt=penalize_prompt,
+                                block_prompt_ngrams=block_prompt_ngrams,
+                                stop_event=stop_event,
+                                yield_eos=True,
+                                top_logprobs=top_logprobs,
+                            )
+                        )
+                    else:
+                        step_iter = (
+                            (tid, None, None)
+                            for tid in model.generate_stream(
+                                idx,
+                                max_new_tokens=max_new_tokens,
+                                temperature=temperature,
+                                top_k=top_k,
+                                top_p=top_p,
+                                eos_token_id=self._eos_token_id,
+                                use_cache=use_cache,
+                                repetition_penalty=repetition_penalty,
+                                min_p=min_p,
+                                no_repeat_ngram_size=no_repeat_ngram_size,
+                                penalize_prompt=penalize_prompt,
+                                block_prompt_ngrams=block_prompt_ngrams,
+                                stop_event=stop_event,
+                                yield_eos=True,
+                            )
+                        )
+
+                    for token_id, cprob, cands in step_iter:
                         if stop_event is not None and stop_event.is_set():
                             finish_reason = "cancelled"
                             break
@@ -832,12 +934,18 @@ class InferenceEngine:
                             first_token_at = time.perf_counter()
                         generated_count += 1
                         delta = decoder.push(token_id)
-                        if delta:
+                        tok_info = (
+                            self._build_token_info(token_id, float(cprob or 0.0), cands or [])
+                            if return_token_probs
+                            else None
+                        )
+                        if delta or tok_info is not None:
                             yield {
                                 "event": "delta",
                                 "token_id": token_id,
                                 "text": delta,
                                 "completion_tokens": generated_count,
+                                "token_info": tok_info,
                             }
                 else:
                     n_cand = max(2, min(4, int(best_of)))
@@ -874,6 +982,7 @@ class InferenceEngine:
                     else:
                         assert isinstance(batch_out, torch.Tensor)
                         best_score = float("-inf")
+                        best_idx = 0
                         win_ids: list[int] = []
                         win_eos = False
                         p_len = len(prompt_ids)
@@ -895,11 +1004,41 @@ class InferenceEngine:
                             )
                             if sc > best_score:
                                 best_score = sc
+                                best_idx = b
                                 win_ids = clean_ids
                                 win_eos = stopped
 
+                        best_of_winner = {
+                            "candidate_index": best_idx + 1,
+                            "total_candidates": n_cand,
+                            "temperature": float(candidate_configs[best_idx]["temperature"]),
+                            "score": round(float(best_score), 3),
+                        }
+
+                        step_token_infos: list[dict[str, Any] | None] = [None] * len(win_ids)
+                        if return_token_probs and win_ids:
+                            full_seq = (prompt_ids + win_ids)[-model.config.block_size :]
+                            offset = len(full_seq) - len(win_ids)
+                            full_t = torch.tensor([full_seq], dtype=torch.long, device=self.device)
+                            win_logits, _ = model(full_t)  # type: ignore[misc]
+                            win_temp = max(float(candidate_configs[best_idx]["temperature"]), 1e-4)
+                            k_cand = min(top_logprobs, win_logits.size(-1))
+                            for step_i, tid in enumerate(win_ids):
+                                pos = offset + step_i - 1
+                                if pos < 0:
+                                    continue
+                                probs_vec = torch.softmax(win_logits[0, pos] / win_temp, dim=-1)
+                                top_v, top_i = torch.topk(probs_vec, k=k_cand, dim=-1)
+                                cands = [
+                                    (int(cv), float(pv))
+                                    for cv, pv in zip(top_i.tolist(), top_v.tolist(), strict=True)
+                                ]
+                                step_token_infos[step_i] = self._build_token_info(
+                                    int(tid), float(probs_vec[int(tid)].item()), cands
+                                )
+
                         finish_reason = "stop" if win_eos else "length"
-                        for tid in win_ids:
+                        for step_i, tid in enumerate(win_ids):
                             if stop_event is not None and stop_event.is_set():
                                 finish_reason = "cancelled"
                                 break
@@ -907,12 +1046,14 @@ class InferenceEngine:
                                 first_token_at = time.perf_counter()
                             generated_count += 1
                             delta = decoder.push(int(tid))
-                            if delta:
+                            tok_info = step_token_infos[step_i]
+                            if delta or tok_info is not None:
                                 yield {
                                     "event": "delta",
                                     "token_id": int(tid),
                                     "text": delta,
                                     "completion_tokens": generated_count,
+                                    "token_info": tok_info,
                                 }
 
             if stop_event is not None and stop_event.is_set() and finish_reason != "stop":
@@ -925,6 +1066,7 @@ class InferenceEngine:
                     "token_id": None,
                     "text": tail,
                     "completion_tokens": generated_count,
+                    "token_info": None,
                 }
 
             now = time.perf_counter()
@@ -947,6 +1089,8 @@ class InferenceEngine:
                 "tokens_per_sec": tok_per_sec,
                 "ttft_sec": round(ttft_sec, 6),
                 "tpot_sec": round(tpot_sec, 6) if tpot_sec is not None else None,
+                "best_of_winner": best_of_winner,
+                "prompt_token_ids": list(prompt_ids),
                 "full_text": decoder.full_text,
             }
         finally:
@@ -970,14 +1114,22 @@ class InferenceEngine:
         use_cache: bool = True,
         best_of: int = 1,
         candidate_category: str = "continuation",
+        prefix_token_ids: Sequence[int] | None = None,
+        return_token_probs: bool = False,
+        top_logprobs: int = 5,
         stop_event: threading.Event | None = None,
         _slot_acquired: bool = False,
     ) -> Iterator[dict[str, Any]]:
-        """Stream từng phần văn bản cho chế độ viết tiếp."""
+        """Stream từng phần văn bản cho chế độ viết tiếp (hỗ trợ ``prefix_token_ids`` & ``return_token_probs``)."""
         model = self.get_model(model_id)
-        prompt_ids, was_truncated = self.encode_prompt_for_completion(
-            model_id, prompt, max_new_tokens
-        )
+        if prefix_token_ids is not None:
+            prompt_ids, was_truncated = self.validate_prefix_token_ids(
+                model_id, prefix_token_ids, max_new_tokens
+            )
+        else:
+            prompt_ids, was_truncated = self.encode_prompt_for_completion(
+                model_id, prompt, max_new_tokens
+            )
         return self._stream_from_ids(
             model,
             prompt_ids,
@@ -995,6 +1147,8 @@ class InferenceEngine:
             best_of=best_of,
             source_prompt=prompt,
             candidate_category=candidate_category,
+            return_token_probs=return_token_probs,
+            top_logprobs=top_logprobs,
             stop_event=stop_event,
             _slot_acquired=_slot_acquired,
         )
@@ -1016,14 +1170,22 @@ class InferenceEngine:
         best_of: int = 1,
         source_prompt: str = "",
         candidate_category: str = "qa",
+        prefix_token_ids: Sequence[int] | None = None,
+        return_token_probs: bool = False,
+        top_logprobs: int = 5,
         stop_event: threading.Event | None = None,
         _slot_acquired: bool = False,
     ) -> Iterator[dict[str, Any]]:
-        """Stream từng phần câu trả lời cho hội thoại chuẩn SFT."""
+        """Stream từng phần câu trả lời cho hội thoại chuẩn SFT (hỗ trợ ``prefix_token_ids`` & ``return_token_probs``)."""
         model = self.get_model(model_id)
-        _, prompt_ids, was_truncated = self.encode_chat_prompt(
-            model_id, messages, max_tokens
-        )
+        if prefix_token_ids is not None:
+            prompt_ids, was_truncated = self.validate_prefix_token_ids(
+                model_id, prefix_token_ids, max_tokens
+            )
+        else:
+            _, prompt_ids, was_truncated = self.encode_chat_prompt(
+                model_id, messages, max_tokens
+            )
         return self._stream_from_ids(
             model,
             prompt_ids,
@@ -1041,6 +1203,8 @@ class InferenceEngine:
             best_of=best_of,
             source_prompt=source_prompt,
             candidate_category=candidate_category,
+            return_token_probs=return_token_probs,
+            top_logprobs=top_logprobs,
             stop_event=stop_event,
             _slot_acquired=_slot_acquired,
         )
@@ -1200,6 +1364,74 @@ class InferenceEngine:
                 "stopped_by_eos": stopped_by_eos,
                 "candidates": candidates,
             }
+        finally:
+            if not _slot_acquired:
+                self._gate.release()
+
+    def prepare_attention_inputs(
+        self,
+        model_id: str,
+        text: str = "",
+        *,
+        token_ids: Sequence[Any] | None = None,
+        apply_sft_template: bool = False,
+        layer: int | None = None,
+        head: int | None = None,
+    ) -> tuple[GPT, list[int]]:
+        """Xác thực đầu vào cho ``POST /v1/inspect/attention`` với trần cứng ``max_attention_tokens``."""
+        model, ids, _, _ = self.prepare_inspect_inputs(
+            model_id,
+            text,
+            apply_sft_template=apply_sft_template,
+            token_ids=token_ids,
+        )
+        att_cap = min(self.max_attention_tokens, int(model.config.block_size))
+        if len(ids) > att_cap:
+            raise ValueError(
+                f"Đầu vào Attention có {len(ids)} token, vượt giới hạn an toàn {att_cap} token."
+            )
+        if layer is not None and not 0 <= int(layer) < model.config.n_layer:
+            raise ValueError(
+                f"layer={layer} ngoài phạm vi [0, {model.config.n_layer - 1}]."
+            )
+        if head is not None and not 0 <= int(head) < model.config.n_head:
+            raise ValueError(
+                f"head={head} ngoài phạm vi [0, {model.config.n_head - 1}]."
+            )
+        return model, ids
+
+    def inspect_attention(
+        self,
+        model_id: str,
+        text: str = "",
+        *,
+        token_ids: Sequence[Any] | None = None,
+        apply_sft_template: bool = False,
+        layer: int | None = None,
+        head: int | None = None,
+        _slot_acquired: bool = False,
+    ) -> dict[str, Any]:
+        """Trích xuất ma trận trọng số Self-Attention (đường eager riêng, không chạm SDPA serving)."""
+        model, ids = self.prepare_attention_inputs(
+            model_id,
+            text,
+            token_ids=token_ids,
+            apply_sft_template=apply_sft_template,
+            layer=layer,
+            head=head,
+        )
+        if not _slot_acquired:
+            self._gate.acquire_sync()
+        try:
+            res = extract_attention_for_tokens(
+                model,
+                self._tokenizer,
+                ids,
+                device=self.device,
+                layer=layer,
+                head=head,
+            )
+            return {"model": model_id, **res}
         finally:
             if not _slot_acquired:
                 self._gate.release()

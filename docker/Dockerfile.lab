@@ -38,6 +38,7 @@ COPY --from=builder /opt/venv /opt/venv
 WORKDIR /app
 
 COPY --chown=appuser:appuser src/ src/
+COPY --chown=appuser:appuser serving/ serving/
 COPY --chown=appuser:appuser app.py app.py
 COPY --chown=appuser:appuser configs/ configs/
 

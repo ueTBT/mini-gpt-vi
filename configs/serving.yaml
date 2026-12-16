@@ -8,6 +8,7 @@ acquire_timeout_sec: 15.0
 max_output_tokens: 256
 max_prompt_chars: 4096
 max_prompt_tokens: 1024
+max_attention_tokens: 64
 retry_after_sec: 2
 auto_tune_enabled: true
 compile_decode: false

@@ -15,6 +15,7 @@ from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.utils import get_openapi
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -27,9 +28,13 @@ from serving.engine import (
 )
 from serving.metrics import PROMETHEUS_CONTENT_TYPE
 from serving.schemas import (
+    AttentionHeadStat,
+    AttentionInspectRequest,
+    AttentionInspectResponse,
     AutoTuneInfo,
     AutoTuneRequest,
     AutoTuneResponse,
+    BestOfWinnerInfo,
     ChatCompletionChoice,
     ChatCompletionChunk,
     ChatCompletionChunkChoice,
@@ -45,6 +50,8 @@ from serving.schemas import (
     NextTokenItem,
     NextTokenRequest,
     NextTokenResponse,
+    TextCompletionChunk,
+    TokenStepInfo,
     UsageStats,
 )
 
@@ -228,6 +235,23 @@ def _resolve_autotune_params(
     )
 
 
+def _build_usage_stats(payload: dict[str, Any]) -> UsageStats:
+    """Chuyển đổi payload ``done`` từ InferenceEngine thành ``UsageStats`` chuẩn OpenAPI."""
+    winner_raw = payload.get("best_of_winner")
+    winner = BestOfWinnerInfo(**winner_raw) if isinstance(winner_raw, dict) else None
+    return UsageStats(
+        prompt_tokens=payload["prompt_tokens"],
+        completion_tokens=payload["completion_tokens"],
+        total_tokens=payload["total_tokens"],
+        elapsed_sec=payload["elapsed_sec"],
+        tokens_per_sec=payload["tokens_per_sec"],
+        prompt_truncated=payload["prompt_truncated"],
+        ttft_sec=payload.get("ttft_sec"),
+        best_of_winner=winner,
+        prompt_token_ids=payload.get("prompt_token_ids"),
+    )
+
+
 def create_app(
     engine: InferenceEngine | None = None,
     config: ServingConfig | None = None,
@@ -300,7 +324,7 @@ def create_app(
     async def generate_text(body: GenerateRequest, request: Request) -> GenerateResponse | StreamingResponse:
         endpoint = "/v1/generate"
         eng = _get_engine(request)
-        max_new_tokens, block_prompt_ngrams, decode_kwargs, at_dict, at_info = (
+        max_new_tokens, block_prompt_ngrams, decode_kwargs, _, at_info = (
             _resolve_autotune_params(
                 eng,
                 body.prompt,
@@ -311,12 +335,15 @@ def create_app(
         )
 
         try:
-            # Xác thực mô hình, trần token và prompt trước khi xin slot hàng đợi
-            eng.encode_prompt_for_completion(body.model, body.prompt, max_new_tokens)
+            # Xác thực mô hình, trần token và prompt / prefix_token_ids trước khi xin slot hàng đợi
+            if body.prefix_token_ids is not None:
+                eng.validate_prefix_token_ids(body.model, body.prefix_token_ids, max_new_tokens)
+            else:
+                eng.encode_prompt_for_completion(body.model, body.prompt, max_new_tokens)
         except UnknownModelError as exc:
             eng.metrics.inc_request(endpoint, 404)
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
+        except (ValueError, TypeError) as exc:
             eng.metrics.inc_request(endpoint, 422)
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -337,6 +364,9 @@ def create_app(
                         block_prompt_ngrams=block_prompt_ngrams,
                         use_cache=body.use_cache,
                         best_of=body.best_of,
+                        prefix_token_ids=body.prefix_token_ids,
+                        return_token_probs=body.return_token_probs,
+                        top_logprobs=body.top_logprobs,
                         _slot_acquired=True,
                         **decode_kwargs,
                     )
@@ -360,14 +390,7 @@ def create_app(
                 prompt=body.prompt,
                 generated_text=res["generated_text"],
                 finish_reason=res["finish_reason"],
-                usage=UsageStats(
-                    prompt_tokens=res["prompt_tokens"],
-                    completion_tokens=res["completion_tokens"],
-                    total_tokens=res["total_tokens"],
-                    elapsed_sec=res["elapsed_sec"],
-                    tokens_per_sec=res["tokens_per_sec"],
-                    prompt_truncated=res["prompt_truncated"],
-                ),
+                usage=_build_usage_stats(res),
                 auto_tune=at_info,
             )
 
@@ -381,6 +404,9 @@ def create_app(
                 block_prompt_ngrams=block_prompt_ngrams,
                 use_cache=body.use_cache,
                 best_of=body.best_of,
+                prefix_token_ids=body.prefix_token_ids,
+                return_token_probs=body.return_token_probs,
+                top_logprobs=body.top_logprobs,
                 stop_event=stop_event,
                 _slot_acquired=True,
                 **decode_kwargs,
@@ -388,33 +414,26 @@ def create_app(
 
         def _fmt(item: dict[str, Any]) -> str:
             if item["event"] == "delta":
-                payload: dict[str, Any] = {
-                    "id": req_id,
-                    "object": "text_completion.chunk",
-                    "created": created_ts,
-                    "model": body.model,
-                    "text": item["text"],
-                    "finish_reason": None,
-                }
+                tok_raw = item.get("token_info")
+                chunk = TextCompletionChunk(
+                    id=req_id,
+                    created=created_ts,
+                    model=body.model,
+                    text=item["text"],
+                    finish_reason=None,
+                    token_info=TokenStepInfo(**tok_raw) if isinstance(tok_raw, dict) else None,
+                )
             else:
-                payload = {
-                    "id": req_id,
-                    "object": "text_completion.chunk",
-                    "created": created_ts,
-                    "model": body.model,
-                    "text": "",
-                    "finish_reason": item["finish_reason"],
-                    "usage": {
-                        "prompt_tokens": item["prompt_tokens"],
-                        "completion_tokens": item["completion_tokens"],
-                        "total_tokens": item["total_tokens"],
-                        "elapsed_sec": item["elapsed_sec"],
-                        "tokens_per_sec": item["tokens_per_sec"],
-                        "prompt_truncated": item["prompt_truncated"],
-                    },
-                    **({"auto_tune": at_dict} if at_dict is not None else {}),
-                }
-            return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                chunk = TextCompletionChunk(
+                    id=req_id,
+                    created=created_ts,
+                    model=body.model,
+                    text="",
+                    finish_reason=item["finish_reason"],
+                    usage=_build_usage_stats(item),
+                    auto_tune=at_info,
+                )
+            return f"data: {chunk.model_dump_json(exclude_none=True)}\n\n"
 
         return StreamingResponse(
             _bridge_sync_stream(request, eng, body.model, endpoint, _make_iter, _fmt, stop_event),
@@ -442,11 +461,14 @@ def create_app(
         )
 
         try:
-            eng.encode_chat_prompt(body.model, body.messages, max_tokens)
+            if body.prefix_token_ids is not None:
+                eng.validate_prefix_token_ids(body.model, body.prefix_token_ids, max_tokens)
+            else:
+                eng.encode_chat_prompt(body.model, body.messages, max_tokens)
         except UnknownModelError as exc:
             eng.metrics.inc_request(endpoint, 404)
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
+        except (ValueError, TypeError) as exc:
             eng.metrics.inc_request(endpoint, 422)
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -467,6 +489,9 @@ def create_app(
                         use_cache=body.use_cache,
                         best_of=body.best_of,
                         source_prompt=last_user_prompt,
+                        prefix_token_ids=body.prefix_token_ids,
+                        return_token_probs=body.return_token_probs,
+                        top_logprobs=body.top_logprobs,
                         _slot_acquired=True,
                         **decode_kwargs,
                     )
@@ -494,14 +519,7 @@ def create_app(
                         finish_reason=res["finish_reason"],
                     )
                 ],
-                usage=UsageStats(
-                    prompt_tokens=res["prompt_tokens"],
-                    completion_tokens=res["completion_tokens"],
-                    total_tokens=res["total_tokens"],
-                    elapsed_sec=res["elapsed_sec"],
-                    tokens_per_sec=res["tokens_per_sec"],
-                    prompt_truncated=res["prompt_truncated"],
-                ),
+                usage=_build_usage_stats(res),
                 auto_tune=at_info,
             )
 
@@ -516,6 +534,9 @@ def create_app(
                 use_cache=body.use_cache,
                 best_of=body.best_of,
                 source_prompt=last_user_prompt,
+                prefix_token_ids=body.prefix_token_ids,
+                return_token_probs=body.return_token_probs,
+                top_logprobs=body.top_logprobs,
                 stop_event=stop_event,
                 _slot_acquired=True,
                 **decode_kwargs,
@@ -526,6 +547,7 @@ def create_app(
             if item["event"] == "delta":
                 role_val = "assistant" if not sent_role else None
                 sent_role = True
+                tok_raw = item.get("token_info")
                 chunk = ChatCompletionChunk(
                     id=req_id,
                     created=created_ts,
@@ -533,7 +555,13 @@ def create_app(
                     choices=[
                         ChatCompletionChunkChoice(
                             index=0,
-                            delta=ChatCompletionChunkDelta(role=role_val, content=item["text"]),
+                            delta=ChatCompletionChunkDelta(
+                                role=role_val,
+                                content=item["text"],
+                                token_info=TokenStepInfo(**tok_raw)
+                                if isinstance(tok_raw, dict)
+                                else None,
+                            ),
                             finish_reason=None,
                         )
                     ],
@@ -550,14 +578,7 @@ def create_app(
                             finish_reason=item["finish_reason"],
                         )
                     ],
-                    usage=UsageStats(
-                        prompt_tokens=item["prompt_tokens"],
-                        completion_tokens=item["completion_tokens"],
-                        total_tokens=item["total_tokens"],
-                        elapsed_sec=item["elapsed_sec"],
-                        tokens_per_sec=item["tokens_per_sec"],
-                        prompt_truncated=item["prompt_truncated"],
-                    ),
+                    usage=_build_usage_stats(item),
                     auto_tune=at_info,
                 )
             return f"data: {chunk.model_dump_json(exclude_none=True)}\n\n"
@@ -584,7 +605,7 @@ def create_app(
         except UnknownModelError as exc:
             eng.metrics.inc_request(endpoint, 404)
             raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
+        except (ValueError, TypeError) as exc:
             eng.metrics.inc_request(endpoint, 422)
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -627,7 +648,93 @@ def create_app(
             candidates=[NextTokenItem(**c) for c in res["candidates"]],
         )
 
-    web_dir = Path(__file__).resolve().parents[1] / "web"
+    @app.post("/v1/inspect/attention", response_model=AttentionInspectResponse, tags=["inspection"])
+    async def inspect_attention_endpoint(
+        body: AttentionInspectRequest, request: Request
+    ) -> AttentionInspectResponse:
+        endpoint = "/v1/inspect/attention"
+        eng = _get_engine(request)
+        try:
+            eng.prepare_attention_inputs(
+                body.model,
+                body.text,
+                token_ids=body.token_ids,
+                apply_sft_template=body.apply_sft_template,
+                layer=body.layer,
+                head=body.head,
+            )
+        except UnknownModelError as exc:
+            eng.metrics.inc_request(endpoint, 404)
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except (ValueError, TypeError) as exc:
+            eng.metrics.inc_request(endpoint, 422)
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        await _acquire_slot_or_503(eng, endpoint)
+        loop = asyncio.get_running_loop()
+
+        def _run_sync() -> dict[str, Any]:
+            try:
+                return eng.inspect_attention(
+                    body.model,
+                    body.text,
+                    token_ids=body.token_ids,
+                    apply_sft_template=body.apply_sft_template,
+                    layer=body.layer,
+                    head=body.head,
+                    _slot_acquired=True,
+                )
+            finally:
+                eng.release_slot()
+
+        res = await loop.run_in_executor(eng.executor, _run_sync)
+        eng.metrics.inc_request(endpoint, 200)
+        return AttentionInspectResponse(
+            model=res["model"],
+            n_layer=res["n_layer"],
+            n_head=res["n_head"],
+            selected_layer=res["selected_layer"],
+            selected_head=res["selected_head"],
+            token_ids=res["token_ids"],
+            token_labels=res["token_labels"],
+            matrix=res["matrix"],
+            representative_heads=[AttentionHeadStat(**h) for h in res["representative_heads"]],
+            head_stats=[AttentionHeadStat(**h) for h in res["head_stats"]],
+        )
+
+    def _custom_openapi() -> dict[str, Any]:
+        if app.openapi_schema:
+            return app.openapi_schema
+        schema = get_openapi(
+            title=app.title,
+            version=app.version,
+            description=app.description,
+            routes=app.routes,
+        )
+        comp_schemas = schema.setdefault("components", {}).setdefault("schemas", {})
+        for extra_model in (
+            ChatCompletionResponse,
+            GenerateResponse,
+            ChatCompletionChunk,
+            TextCompletionChunk,
+            TokenStepInfo,
+            BestOfWinnerInfo,
+        ):
+            name = extra_model.__name__
+            json_schema = extra_model.model_json_schema(ref_template="#/components/schemas/{model}")
+            defs = json_schema.pop("$defs", None)
+            if isinstance(defs, dict):
+                for def_name, def_val in defs.items():
+                    comp_schemas.setdefault(def_name, def_val)
+            comp_schemas[name] = json_schema
+        app.openapi_schema = schema
+        return schema
+
+    app.openapi = _custom_openapi  # type: ignore[method-assign]
+
+    root_web = Path(__file__).resolve().parents[1] / "web"
+    dist_web = root_web / "dist"
+    web_dir = dist_web if (dist_web / "index.html").is_file() else root_web
     if serve_static and web_dir.is_dir():
         @app.get("/", include_in_schema=False)
         def serve_index() -> FileResponse:

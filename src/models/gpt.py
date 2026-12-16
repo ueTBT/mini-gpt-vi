@@ -1528,6 +1528,96 @@ class GPT(nn.Module):
             self.train(was_training)
 
     @torch.no_grad()
+    def generate_stream_with_probs(
+        self,
+        idx: torch.Tensor,
+        max_new_tokens: int,
+        temperature: float = 1.0,
+        top_k: int | None = None,
+        top_p: float | None = None,
+        eos_token_id: int | None = None,
+        use_cache: bool = True,
+        repetition_penalty: float = 1.0,
+        min_p: float | None = None,
+        no_repeat_ngram_size: int = 0,
+        penalize_prompt: bool = True,
+        block_prompt_ngrams: bool = False,
+        stop_event: threading.Event | None = None,
+        yield_eos: bool = False,
+        top_logprobs: int = 5,
+    ) -> Iterator[tuple[int, float, list[tuple[int, float]]]]:
+        """Tương tự ``generate_stream`` nhưng trả kèm ``(token_id, chosen_prob, top_candidates)`` từng bước."""
+        if idx.dim() != 2 or idx.size(0) != 1 or idx.size(1) == 0:
+            raise ValueError(
+                f"generate_stream_with_probs yêu cầu idx shape (1, T) với T >= 1, nhận được {tuple(idx.shape)}."
+            )
+        if max_new_tokens < 0:
+            raise ValueError(f"max_new_tokens phải >= 0, nhận được {max_new_tokens}.")
+        if top_logprobs <= 0:
+            raise ValueError(f"top_logprobs phải > 0, nhận được {top_logprobs}.")
+        self._validate_sampling_args(
+            top_k,
+            top_p,
+            repetition_penalty,
+            min_p=min_p,
+            no_repeat_ngram_size=no_repeat_ngram_size,
+        )
+        if max_new_tokens == 0:
+            return
+
+        out = idx.clone()
+        prompt_len = out.size(1)
+        was_training = self.training
+        self.eval()
+        past_key_values: StaticKVCache | list[tuple[torch.Tensor, torch.Tensor]] | None = None
+        if use_cache and prompt_len <= self.config.block_size:
+            alloc_len = (
+                self.config.block_size
+                if self._compiled_decode_step is not None
+                else min(prompt_len + max_new_tokens, self.config.block_size)
+            )
+            past_key_values = self.create_static_cache(
+                batch_size=1,
+                max_seq_len=alloc_len,
+                device=out.device,
+            )
+        try:
+            for _ in range(max_new_tokens):
+                if stop_event is not None and stop_event.is_set():
+                    break
+                logits, past_key_values = self._forward_decode_step(out, past_key_values, use_cache)
+                next_logits = self._adjust_next_logits(
+                    logits[:, -1, :],
+                    seq=out,
+                    prompt_len=prompt_len,
+                    repetition_penalty=repetition_penalty,
+                    no_repeat_ngram_size=no_repeat_ngram_size,
+                    penalize_prompt=penalize_prompt,
+                    block_prompt_ngrams=block_prompt_ngrams,
+                )
+                idx_next, probs = self._sample_next_token(
+                    next_logits, temperature, top_k, top_p, min_p
+                )
+                token_id = int(idx_next[0, 0].item())
+                prob_vec = probs[0] if probs is not None else F.softmax(next_logits[0], dim=-1)
+                chosen_prob = float(prob_vec[token_id].item())
+                k_cand = min(top_logprobs, prob_vec.size(-1))
+                top_vals, top_idx = torch.topk(prob_vec, k=k_cand, dim=-1)
+                cands = [
+                    (int(tid_v), float(p_v))
+                    for tid_v, p_v in zip(top_idx.tolist(), top_vals.tolist(), strict=True)
+                ]
+                out = torch.cat((out, idx_next), dim=1)
+
+                if eos_token_id is not None and token_id == eos_token_id:
+                    if yield_eos:
+                        yield token_id, chosen_prob, cands
+                    break
+                yield token_id, chosen_prob, cands
+        finally:
+            self.train(was_training)
+
+    @torch.no_grad()
     def generate_best_of_parallel(
         self,
         idx: torch.Tensor,

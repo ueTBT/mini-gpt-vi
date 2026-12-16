@@ -29,6 +29,7 @@ demo = [
 dev = [
     "pytest>=7.4.0",
     "ruff>=0.4.0",
+    "psutil>=5.9.0",
 ]
 logging = [
     "tensorboard>=2.14.0",

@@ -1,5 +1,14 @@
 # syntax=docker/dockerfile:1
 
+FROM node:22-alpine AS web-builder
+
+WORKDIR /build/web
+COPY web/package.json web/package-lock.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run typecheck && npm run check:openapi && npm run test && npm run build
+
+
 FROM python:3.11.11-slim AS builder
 
 ENV PIP_NO_CACHE_DIR=1 \
@@ -25,7 +34,8 @@ RUN pip install \
       "matplotlib>=3.7.0" \
       "scipy>=1.10.0" \
       "gradio>=4.0.0" \
-      "pytest>=7.4.0"
+      "pytest>=7.4.0" \
+      "psutil>=5.9.0"
 
 
 FROM python:3.11.11-slim AS runtime
@@ -44,10 +54,15 @@ WORKDIR /app
 
 COPY --chown=appuser:appuser src/ src/
 COPY --chown=appuser:appuser serving/ serving/
+COPY --chown=appuser:appuser scripts/ scripts/
 COPY --chown=appuser:appuser configs/ configs/
 COPY --chown=appuser:appuser tests/ tests/
 COPY --chown=appuser:appuser results/ results/
+COPY --chown=appuser:appuser docker/ docker/
+COPY --chown=appuser:appuser compose.yaml compose.yaml
+COPY --chown=appuser:appuser compose.gpu.yaml compose.gpu.yaml
 COPY --chown=appuser:appuser web/ web/
+COPY --from=web-builder --chown=appuser:appuser /build/web/dist/ web/dist/
 COPY --chown=appuser:appuser docs/06_experiment_log.csv docs/06_experiment_log.csv
 COPY --chown=appuser:appuser app.py app.py
 COPY --chown=appuser:appuser pyproject.toml pyproject.toml
