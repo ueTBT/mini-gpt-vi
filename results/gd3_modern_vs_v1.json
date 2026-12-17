@@ -1,0 +1,78 @@
+{
+  "variants": {
+    "modern_20m_t256": {
+      "n_runs": 1,
+      "seeds": [
+        42
+      ],
+      "n_params": 20453760,
+      "test_loss_mean": 3.108315,
+      "test_loss_std": 0.0,
+      "test_ppl_mean": 22.3833,
+      "test_ppl_std": 0.0,
+      "test_bpc_mean": 1.211805,
+      "test_bpc_std": 0.0,
+      "mean_tok_per_sec": 100633.1,
+      "runs": [
+        {
+          "run_id": "gpt_20m_modern_t256_2ep",
+          "model_config": "configs/gpt_20m_modern_t256.yaml",
+          "optimizer": "adamw",
+          "seed": 42,
+          "n_params": 20453760,
+          "n_params_backbone": 14162304,
+          "block_size": 256,
+          "completed_steps": 6720,
+          "tokens_seen": 440401920,
+          "best_val_loss": 3.170107946395874,
+          "best_val_ppl": 23.8101,
+          "test_loss": 3.108315,
+          "test_ppl": 22.3833,
+          "test_bpc": 1.211805,
+          "train_time_sec": 4546.17,
+          "mean_tok_per_sec": 100633.1,
+          "peak_vram_mb": 3416.2,
+          "hardware": "Tesla T4 x2",
+          "git_commit": "40d0ce0"
+        }
+      ]
+    },
+    "modern_20m_t512": {
+      "n_runs": 1,
+      "seeds": [
+        42
+      ],
+      "n_params": 20453760,
+      "test_loss_mean": 3.046439,
+      "test_loss_std": 0.0,
+      "test_ppl_mean": 21.0403,
+      "test_ppl_std": 0.0,
+      "test_bpc_mean": 1.187657,
+      "test_bpc_std": 0.0,
+      "mean_tok_per_sec": 95662.8,
+      "runs": [
+        {
+          "run_id": "gpt_20m_modern_t512_2ep",
+          "model_config": "configs/gpt_20m_modern.yaml",
+          "optimizer": "adamw",
+          "seed": 42,
+          "n_params": 20453760,
+          "n_params_backbone": 14162304,
+          "block_size": 512,
+          "completed_steps": 6720,
+          "tokens_seen": 440401920,
+          "best_val_loss": 3.104507761001587,
+          "best_val_ppl": 22.2982,
+          "test_loss": 3.046439,
+          "test_ppl": 21.0403,
+          "test_bpc": 1.187657,
+          "train_time_sec": 4736.99,
+          "mean_tok_per_sec": 95662.8,
+          "peak_vram_mb": 3422.3,
+          "hardware": "Tesla T4 x2",
+          "git_commit": "40d0ce0"
+        }
+      ]
+    }
+  }
+}

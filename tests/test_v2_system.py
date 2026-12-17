@@ -631,7 +631,7 @@ def test_docker_tasks_fingerprint_experiment_summary_and_init_skip(tmp_path: Pat
     assert fp1 == fp2
 
     summary = collect_experiment_summary(repo_root)
-    assert summary["experiment_log_rows"] == 27
+    assert summary["experiment_log_rows"] == 44
     assert len(summary["baselines_vs_gpt"]) == 4
     assert len(summary["scaling_law_8pt"]) == 8
     assert len(summary["ablation_3seed"]) == 4
