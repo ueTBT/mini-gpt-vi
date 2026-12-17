@@ -42,3 +42,10 @@ models:
     local_path: checkpoints/export_pretrain
     hf_filename: gpt_20m_ckpt_best.pt
     description: Mô hình Mini-GPT 20M Pre-train viết tiếp văn bản tiếng Việt.
+
+  - id: mini-gpt-vi-pretrain-modern
+    mode: completion
+    enabled: false
+    local_path: checkpoints/export_pretrain_modern_t512
+    hf_filename: ""
+    description: Mô hình Mini-GPT 20M v2 (RMSNorm + RoPE + SwiGLU, T=512, PPL 21.04). Đặt enabled=true khi chạy cục bộ có checkpoints/export_pretrain_modern_t512.
