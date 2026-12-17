@@ -25,7 +25,7 @@ Dự án triển khai hoàn chỉnh quy trình xây dựng một mô hình ngôn
 
 Dành cho giảng viên chấm bài hoặc người dùng mới muốn kiểm tra trọn bộ mã nguồn, kiểm thử tự động, bảng kết quả thực nghiệm và giao diện sinh văn bản ngay sau khi clone:
 
-**Yêu cầu duy nhất:** Máy đã cài [Docker Desktop](https://www.docker.com/products/docker-desktop/) (hoặc Docker Engine + Compose v2) và có kết nối Internet ở lần chạy đầu tiên để tải bộ trọng số từ [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi).
+**Yêu cầu duy nhất:** Máy đã cài [Docker Desktop](https://www.docker.com/products/docker-desktop/) (hoặc Docker Engine + Compose v2) và có kết nối Internet ở lần chạy đầu tiên để tải trọng số từ [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi) (`v1`) và [`trantrung2435/mini-gpt-vi`](https://huggingface.co/trantrung2435/mini-gpt-vi) (`v2 T=512`).
 
 ```bash
 git clone https://github.com/ueTBT/mini-gpt-vi.git
@@ -38,13 +38,13 @@ Chỉ với một lệnh trên, **5 microservices** tự động phối hợp kh
 | Thứ tự | Dịch vụ | Kiểu chạy | Nhiệm vụ & Điều kiện sẵn sàng |
 | :---: | :--- | :--- | :--- |
 | **1** | `model-init` | Khởi tạo (`Exited 0`) | Tải `tokenizer.json` + checkpoint Pre-train/SFT từ Hugging Face Hub vào `hf_cache`, chuyển đổi an toàn sang `model.safetensors` (`<= 1e-6` sai số logits) vào volume `models_data` *(tự bỏ qua ở các lần sau nếu đã cache)*. |
-| **2** | `verify` | Kiểm định (`Exited 0`) | Chạy toàn bộ **`86` unit tests (`pytest -q`)**, `src.eval.metrics`, `4` dry-run Baselines/Eval (C) và tổng hợp bảng thực nghiệm từ `results/` ra `/verify_out/verify_summary.json` *(cache theo SHA-256 mã nguồn)*. |
-| **3** | `api` | Thường trực (`healthy`) | FastAPI OpenAI-compatible SSE Streaming (`:8000`), nạp **thuần `safetensors`** (`MINIGPT_ALLOW_LEGACY_PT=false`), tích hợp Auto-Tune & Best-of-3 *(chờ `model-init`)*. |
+| **2** | `verify` | Kiểm định (`Exited 0`) | Chạy toàn bộ **`117` unit tests (`pytest -q`)**, `src.eval.metrics`, `4` dry-run Baselines/Eval (C) và tổng hợp bảng thực nghiệm từ `results/` ra `/verify_out/verify_summary.json` *(cache theo SHA-256 mã nguồn)*. |
+| **3** | `api` | Thường trực (`healthy`) | FastAPI OpenAI-compatible SSE Streaming (`:8000`), nạp **4 mô hình** (`v1` Pre-train/SFT & `v2 T=512` Pre-train/SFT), hỗ trợ hàng đợi giới hạn (`503 + Retry-After`), `/metrics` Prometheus, Token Steering, Attention Inspect & Micro-batching opt-in *(chờ `model-init`)*. |
 | **4** | `lab` | Thường trực (`healthy`) | Phòng thí nghiệm Gradio 3 Tab (`app.py`, `:7860`) so sánh Trước/Sau SFT, Top-10 Next-Token & Attention Map 48 Heads *(chờ `model-init`, dùng chung `hf_cache`)*. |
-| **5** | `web` | Thường trực (`healthy`) | Nginx Gateway (`:8080`) phục vụ Web Chat Tiếng Việt (`/`), Dashboard Kiểm tra Dự án (`/dashboard.html`), proxy SSE (`/v1/`, `/docs`) *(chờ `api`, `lab` `healthy` và `verify` hoàn tất)*. |
+| **5** | `web` | Thường trực (`healthy`) | Nginx `unprivileged` (`73.4MB`, `:8080`) phục vụ Web App **TypeScript + Vite + Preact** (`/`), Dashboard Kiểm tra Dự án (`/dashboard.html`), rate-limit `429`, chặn công khai `/metrics` (`403`) & proxy SSE (`/v1/`, `/docs`) *(chờ `api`, `lab` `healthy` và `verify` hoàn tất)*. |
 
 **4 đường dẫn mở ngay trên trình duyệt khi lệnh hoàn tất:**
-- **Giao diện Web Chat Tiếng Việt (`v2.3` + Soi từng token):** `http://localhost:8080`
+- **Giao diện Web Chat Tiếng Việt (TS + Vite + Preact, Token Steering & Attention Heatmap):** `http://localhost:8080`
 - **Trung tâm Kiểm tra Dự án (Trạng thái 5 dịch vụ + Kết quả Pytest & Bảng thực nghiệm):** `http://localhost:8080/dashboard.html`
 - **Tài liệu API tương tác (Swagger UI):** `http://localhost:8080/docs`
 - **Phòng thí nghiệm Gradio 3 Tab (Attention Map & Benchmark):** `http://localhost:7860`
@@ -141,10 +141,13 @@ Tất cả cấu hình dùng chung bộ từ điển BPE `V = 16,384`, độ dà
 
 - **Kaggle Dataset Dữ liệu Pre-train & SFT (A):** `/kaggle/input/datasets/nxb1102/mini-gpt-vi-data` (`train.bin`, `val.bin`, `test.bin`, `tokenizer.json`, `meta.json`, `sft_train.jsonl`, `sft_val.jsonl`)
 - **Kaggle Dataset Checkpoint Pre-train (B):** `/kaggle/input/datasets/tbt326/mini-gpt-vi-checkpoint/gpt_20m_ckpt_best.pt`
-- **Checkpoint Trước & Sau SFT (A — Hugging Face Hub Public):** [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi/tree/main) (dùng với `--hf-repo bach11/mini-gpt-vi`):
-  - **Trước SFT (Pre-train 20M):** `gpt_20m_ckpt_best.pt` (`237.28 MB`)
-  - **Sau SFT (Instruction-tuned 20M):** `ckpt_sft_best.pt` (`237.27 MB`)
+- **Checkpoint Trước & Sau SFT `v1` (A — Hugging Face Hub Public):** [`bach11/mini-gpt-vi`](https://huggingface.co/bach11/mini-gpt-vi/tree/main) (dùng với `--hf-repo bach11/mini-gpt-vi`):
+  - **Trước SFT (Pre-train 20M `v1`):** `gpt_20m_ckpt_best.pt` (`237.28 MB`)
+  - **Sau SFT (Instruction-tuned 20M `v1`):** `ckpt_sft_best.pt` (`237.27 MB`)
   - **Tokenizer BPE 16k:** `tokenizer.json` (`0.63 MB`)
+- **Checkpoint `v2` (`RMSNorm + RoPE + SwiGLU`, `T=512`, Safetensors — Hugging Face Hub Public):** [`trantrung2435/mini-gpt-vi`](https://huggingface.co/trantrung2435/mini-gpt-vi/tree/main):
+  - **Pre-train 20M `v2` (`T=512`, Test PPL `21.04`):** `export_pretrain_modern_t512/` (`model.safetensors`, `config.json`, `tokenizer.json`)
+  - **SFT 20M `v2` (`T=512`):** `export_sft_modern_t512/` (`model.safetensors`, `config.json`)
 
 Tải nhanh trọn bộ trọng số & tokenizer về máy hoặc Kaggle chỉ với 1 lệnh:
 
@@ -263,6 +266,13 @@ Kết quả chấm mù 3 người chấm độc lập *(là 3 thành viên trong
   3. **Vocab Ablation Pilot:** Cặp `8k` vs `16k` mới chạy thử nghiệm `300` bước CPU trên `128` tài liệu test (`366,348` ký tự NFC).
   4. **Quy mô mô hình & ngữ cảnh:** Dung lượng `20.55M` tham số và `block_size = 256` giới hạn khả năng suy luận đa bước và ghi nhớ tri thức hiếm (`16%` ảo giác sau SFT).
 
+### 4.6. Thực nghiệm Kiến trúc `v2` (`RMSNorm + RoPE + SwiGLU`) & Optimizer `Muon` (Kaggle `Tesla T4 x2`)
+
+Các lượt chạy đối chứng công bằng trên cùng tập `440.40M` token (`6,720` steps, `lr=6e-4`, `seed=42`, [gd3_modern_vs_v1.json](results/gd3_modern_vs_v1.json), [gd3_ablation_v2.json](results/gd3_ablation_v2.json), [gd3_muon_vs_adamw.json](results/gd3_muon_vs_adamw.json)):
+- **Đối chứng `20M v2` vs `v1` (`20.45M` tham số):** Cùng `T=256`, bản `v2` đạt **Test PPL `22.3833`** (`Test Loss = 3.1083`), giảm **`-1.64` PPL (`-6.8%`)** so với `v1` (`24.0213`). Mở rộng ngữ cảnh lên **`T=512`**, bản `v2` đạt **Test PPL `21.0403`** (`Test Loss = 3.0464`, `95,662.8 tok/s`), vượt cả `GPT-27M v1` (`22.22`).
+- **Ablation thành phần `v2` (`GPT-3M × 3 seeds`, `1,500` steps):** `rmsnorm_only` (`121.04 ± 0.81`) $\to$ `swiglu_only` (`114.28 ± 0.95`) $\to$ `rope_only` (`99.64 ± 0.67`, đóng góp đơn lẻ lớn nhất) $\to$ **`modern_3m` (`93.86 ± 0.38`)**.
+- **Optimizer `Muon` vs `AdamW` (`GPT-3M Modern × 3 seeds`, `1,500` steps):** Áp dụng `Muon` cho ma trận 2D các khối ẩn (`blocks.*`) giúp **giảm Test PPL từ `93.86 ± 0.38` xuống `74.43 ± 0.68` (`-20.7%`)** với Peak VRAM thấp hơn nhẹ (`1,851.4 MB` vs `1,854.3 MB`).
+
 ---
 
 ## 5. Cấu trúc Mã nguồn
@@ -277,38 +287,44 @@ mini-gpt-vi/
 ├── reproduce_results.sh                # Kịch bản tái tạo toàn bộ quy trình A/B/C & phục vụ (LF, +x)
 ├── pyproject.toml                      # Khai báo package, extras [serving]/[demo]/[dev] và FastAPI entrypoint
 ├── requirements.txt                    # Danh sách thư viện cài đặt (PyTorch, tokenizers<1.0, fastapi, gradio, ...)
-├── .github/workflows/ci.yml            # CI tự động chạy ruff, pytest, kiểm tra JS và Docker Compose
+├── .github/workflows/ci.yml            # CI tự động chạy ruff, OpenAPI sync, TypeScript/Vitest/Vite, pytest & Compose config
 ├── configs/
 │   ├── gpt_{1_3m,3m,6m,10m,14m,20m,27m,46m}.yaml # 5 mốc chuẩn + 3 mốc mở rộng Scaling Law (B)
 │   ├── gpt_20m_modern.yaml             # Cấu hình v2: RMSNorm + RoPE + SwiGLU (block_size=512, ~20.45M params)
+│   ├── gpt_20m_modern_t256.yaml        # Cấu hình v2 đối chứng công bằng T=256 với v1
+│   ├── ablation_v2/                    # 4 cấu hình 3M (rmsnorm/rope/swiglu/modern) & 20M GQA + QK-Norm
 │   ├── gpt_3m_vocab8k.yaml             # Cấu hình Pilot Vocab Ablation V=8,192 (A)
-│   └── serving.yaml                    # Cấu hình InferenceEngine, giới hạn đồng thời & nguồn model/HF Hub
+│   └── serving.yaml                    # Cấu hình 4 mô hình (v1 + v2), giới hạn hàng đợi & Micro-batching opt-in
 ├── docker/
-│   ├── Dockerfile.api                  # Multi-stage CPU runtime (non-root) cho FastAPI API & model-init
-│   ├── Dockerfile.verify               # Multi-stage runtime tự động chạy 86 pytest, metrics & tổng hợp results/
-│   ├── Dockerfile.web                  # Nginx unprivileged phục vụ Web UI, Dashboard & proxy SSE /v1/, /docs
+│   ├── Dockerfile.api                  # Multi-stage CPU/CUDA runtime (non-root) cho FastAPI API & model-init
+│   ├── Dockerfile.verify               # Multi-stage runtime tự động chạy 117 pytest, metrics & tổng hợp results/
+│   ├── Dockerfile.web                  # Multi-stage Node Vite + Nginx unprivileged (73.4MB), rate-limit 429 & chặn /metrics
 │   ├── Dockerfile.lab                  # Multi-stage runtime (non-root) cho Gradio Lab (app.py)
 │   └── nginx.conf                      # Cấu hình Nginx proxy SSE không buffer & định tuyến /verify/
 ├── serving/
-│   ├── api.py                          # FastAPI server OpenAI-compatible (/v1/chat/completions, /v1/generate, /v1/autotune, /health)
-│   ├── autotune.py                     # Phân loại ngữ nghĩa prompt & chấm điểm chọn lọc Best-of-3
+│   ├── api.py                          # FastAPI OpenAI-compatible + /metrics Prometheus + /v1/inspect/attention
+│   ├── attention.py                    # Trích xuất causal attention & representative heads (không cần matplotlib)
+│   ├── autotune.py                     # Phân loại ngữ nghĩa prompt & chấm điểm chọn lọc Best-of-3/4
 │   ├── docker_tasks.py                 # CLI cho service model-init & verify-project trong Docker Compose
-│   ├── engine.py                       # InferenceEngine (Semaphore, cắt lịch sử trái, Safetensors/HF Hub, Inspect từng bước)
-│   ├── schemas.py                      # Lược đồ Pydantic v2 cho request/response & SSE chunk
-│   ├── streaming.py                    # IncrementalUTF8Decoder chống vỡ dấu tiếng Việt khi stream từng token
-│   └── export_safetensors.py           # CLI chuyển đổi .pt -> model.safetensors + đối chiếu logits <= 1e-6
+│   ├── engine.py                       # InferenceEngine (Bounded queue 503, StaticKVCache, Steering, per-model HF repo)
+│   ├── export_openapi.py               # Xuất & kiểm tra đồng bộ web/openapi.json
+│   ├── export_safetensors.py           # CLI chuyển đổi .pt -> model.safetensors + đối chiếu logits <= 1e-6
+│   ├── metrics.py                      # Prometheus exposition registry (TTFT, TPOT, tok/s, queue_depth)
+│   ├── microbatch.py                   # MicroBatchScheduler left-padded (opt-in, đạt 2.058x E2E HTTP 8 client)
+│   ├── quantization.py                 # Lượng tử hóa INT8 CPU qua torchao
+│   ├── schemas.py                      # Lược đồ Pydantic v2 cho request/response, TokenStepInfo & SSE chunk
+│   └── streaming.py                    # IncrementalUTF8Decoder chống vỡ dấu tiếng Việt khi stream từng token
 ├── web/
-│   ├── index.html                      # Giao diện Web Chat Tiếng Việt + ngăn Soi token tiếp theo
-│   ├── dashboard.html                  # Trung tâm Kiểm tra Dự án (5 dịch vụ, pytest & bảng số liệu thực nghiệm)
-│   ├── styles.css                      # Bố cục responsive & accessibility (tương phản cao, không phụ thuộc framework)
-│   ├── app.js                          # Xử lý SSE ReadableStream, preset tham số & hủy luồng AbortController
-│   └── dashboard.js                    # Tải và hiển thị trực tiếp /health, /v1/models & /verify/verify_summary.json
+│   ├── index.html & public/dashboard.* # App shell TypeScript + Vite + Preact (0 CDN ngoài) & Dashboard Kiểm tra
+│   ├── openapi.json                    # Lược đồ OpenAPI đồng bộ 100% với Python
+│   └── src/                            # App.tsx, ChatView, CompareView, AttentionView, InspectDrawer, IndexedDB, XSS-safe Markdown
 ├── docs/
 │   ├── 02_data_spec.md                 # Đặc tả dữ liệu, kiểm toán rò rỉ, BPE & SFT (A)
 │   ├── 04_training_spec.md             # Đặc tả kiến trúc, Pre-train, Scaling, Sampling & Demo (B)
-│   └── 06_experiment_log.csv           # Nhật ký tổng hợp 27 lượt thực nghiệm thật của cả nhóm
+│   ├── 06_experiment_log.csv           # Nhật ký tổng hợp 44 lượt thực nghiệm thật (27 v1 + 17 GĐ3 v2/Muon Kaggle)
+│   └── upgrade/                        # Hồ sơ kiểm toán & nâng cấp GĐ0–GĐ5 (00_baseline..04_frontend, decisions.md, kaggle_runbook.md)
 ├── notebooks/
-│   └── kaggle_runner.ipynb             # Notebook điều phối chung cho GPU Kaggle T4 / T4 x2
+│   └── kaggle_runner.ipynb             # Notebook điều phối chung cho GPU Kaggle T4 / T4 x2 (gồm Section 6E GĐ3)
 ├── report/
 │   └── figures/                        # Các biểu đồ vector (.pdf) và ảnh 300 DPI (.png) cho báo cáo ACL
 ├── results/
@@ -319,15 +335,16 @@ mini-gpt-vi/
 │   ├── {lstm,gpt,gpt_sft}_gen_eval.json# Kết quả sinh 50 prompt của 3 mô hình (C)
 │   ├── week4_{scaling,ablation}_summary.csv & week4_summary.json
 │   ├── audit_item{6,10,12}_*.{csv,json}# Kết quả GPU Audit: đa seed, Top-1/Top-5 & CI, Scaling 8 mốc, 27M 2ep
+│   ├── gd3_{modern_vs_v1,ablation_v2,muon_vs_adamw}.json # Kết quả thật GĐ3 Kaggle T4 x2 (v2, ablation 3M, Muon)
 │   └── sampling_grid/                  # Lưới Sampling 12 cấu hình & thống kê 48 Attention Heads (B)
 ├── src/
 │   ├── data/                           # download_wiki.py, clean.py, dedup.py, split.py, audit.py, prepare_pretrain.py, prepare_sft.py
 │   ├── tokenizer/                      # bpe.py, train_bpe.py, encode_bin.py
-│   ├── models/                         # gpt.py (B), ngram_lm.py (C), lstm_lm.py (C)
-│   ├── train/                          # train_lm.py (B), sample_grid.py (B), train_lstm.py (C), sft.py, sft_data.py, sft_eval.py & ablation_bpc.py (A)
+│   ├── models/                         # gpt.py (B: Classic + Modern + GQA + QK-Norm + StaticKVCache), ngram_lm.py (C), lstm_lm.py (C)
+│   ├── train/                          # train_lm.py (B), muon.py (B), orpo.py (B), sample_grid.py (B), train_lstm.py (C), sft*.py & ablation_bpc.py (A)
 │   ├── eval/                           # metrics.py, eval_ngram.py, generate_eval.py, eval_prompts.json (50 câu)
 │   └── analysis/                       # plot_results.py, human_eval.py (C)
-└── tests/                              # 86 kiểm thử đơn vị & tích hợp (CPU)
+└── tests/                              # 117 kiểm thử đơn vị & tích hợp (CPU)
     ├── test_data_pipeline.py           # Làm sạch NFC, MinHash LSH, chia 90/5/5 không rò rỉ
     ├── test_tokenizer.py               # 4 special tokens, round-trip 100 câu, uint16 .bin
     ├── test_sft_masking.py             # Mặt nạ -100 SFT & khói CPU
@@ -335,9 +352,14 @@ mini-gpt-vi/
     ├── test_gpt.py                     # Causal mask, init loss ln(V), 8 YAML, KV-Cache, sampling & repetition_penalty
     ├── test_checkpoint.py              # DDP, memmap/RAM parity, atomic save & exact resume
     ├── test_sampling.py                # Data Gate, lưới 12 cấu hình, heatmap attention
-    ├── test_app.py                     # Zero-Fabrication Gate, Auto-Tune v3, Best-of-4 filters, Tab 3 53-câu/sinh câu trả lời & 3 Tab Gradio
+    ├── test_app.py                     # Zero-Fabrication Gate, Auto-Tune v3, Best-of-4 filters & 3 Tab Gradio
     ├── test_reproduce_script.py        # Kiểm chứng định dạng LF, cú pháp Bash và cờ CLI của reproduce_results.sh
-    └── test_v2_system.py               # Modern arch/SDPA, chunked KV-cache, Safetensors, UTF-8 stream & FastAPI SSE smoke test
+    ├── test_v2_system.py               # Modern arch/SDPA, Safetensors, UTF-8 stream, Vite bundle & FastAPI SSE smoke test
+    ├── test_serving_resilience.py      # Non-blocking event loop, hủy SSE, hàng đợi 503 + Retry-After, Prometheus /metrics
+    ├── test_inference_optimization.py  # StaticKVCache parity, Best-of-3 shared prefill & torchao INT8
+    ├── test_gd3_modeling.py            # GQA, QK-Norm, Muon, ORPO leakage gate & parity 10 YAML cũ
+    ├── test_gd4_backend.py             # Token Steering prefix_token_ids, /v1/inspect/attention, OpenAPI sync & Human Eval JSON
+    └── test_gd5_microbatch.py          # Micro-batching left-padded parity, stream HTTP, hủy giữa batch & tải HF subdir
 ```
 
 ---
@@ -354,7 +376,7 @@ pip install -r requirements.txt
 
 ### 6.2. Kiểm chứng nhanh trên mọi máy sạch (`verify`)
 
-Chạy một lệnh duy nhất để kiểm tra toàn bộ **86 unit tests**, self-test `metrics.py`, 4 luồng `--dry_run` của baselines/eval, tái tạo toàn bộ biểu đồ từ [results/](results/) vào thư mục tạm hệ thống (không làm bẩn repo) và đối chiếu đầy đủ bảng số liệu tổng hợp (gồm cả Scaling 8 mốc, Ablation đa seed và GPT-27M × 2 epochs):
+Chạy một lệnh duy nhất để kiểm tra toàn bộ **117 unit tests**, self-test `metrics.py`, 4 luồng `--dry_run` của baselines/eval, tái tạo toàn bộ biểu đồ từ [results/](results/) vào thư mục tạm hệ thống (không làm bẩn repo) và đối chiếu đầy đủ bảng số liệu tổng hợp (gồm cả Scaling 8 mốc, Ablation đa seed, GPT-27M × 2 epochs và kết quả GĐ3 `v2` / Muon):
 
 ```bash
 bash reproduce_results.sh
@@ -425,13 +447,14 @@ Hệ thống v2 đóng gói trọn vẹn hai mô hình thật (**Mini-GPT 20M Pr
    # Đặt kèm tokenizer.json vào checkpoints/export_sft/tokenizer.json
    ```
    Sau khi xuất cục bộ xong, bạn có thể đặt `allow_legacy_pt: false` trong [configs/serving.yaml](configs/serving.yaml).
-3. **Khởi chạy API + Web Chat UI trên một cổng duy nhất (`8000`):**
+3. **Build Frontend (nếu chỉnh sửa `web/src/`) & Khởi chạy API + Web Chat UI trên một cổng duy nhất (`8000`):**
    ```bash
-   uvicorn serving.api:app --host 127.0.0.1 --port 8000
+   npm --prefix web ci && npm --prefix web run build
+   MINIGPT_SERVE_STATIC=true uvicorn serving.api:app --host 127.0.0.1 --port 8000
    # Hoặc qua kịch bản tái tạo:
    bash reproduce_results.sh --mode serve --port 8000
    ```
-   Mở trình duyệt tại **`http://127.0.0.1:8000`** để dùng Web Chat hoặc **`http://127.0.0.1:8000/docs`** để thử API. Khi chưa có `checkpoints/export_*`, hệ thống tự động tải và đệm từ `bach11/mini-gpt-vi`.
+   Mở trình duyệt tại **`http://127.0.0.1:8000`** để dùng Web Chat hoặc **`http://127.0.0.1:8000/docs`** để thử API. Khi chưa có `checkpoints/export_*`, hệ thống tự động tải và đệm `v1` từ `bach11/mini-gpt-vi` và `v2 T=512` từ `trantrung2435/mini-gpt-vi`.
 
 ### 7.3. Hướng dẫn sử dụng Giao diện Web Chat (`web/`) & Trang Kiểm tra Dự án (`dashboard.html`)
 
