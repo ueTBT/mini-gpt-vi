@@ -227,3 +227,43 @@ def test_serving_yaml_keeps_micro_batch_disabled_by_default_and_decisions_exist(
     assert payload["micro_batching"]["triggered"] is True
     assert payload["micro_batching"]["e2e_http_8_clients_with_microbatch"]["exact_greedy_text_parity"] is True
     assert payload["prefix_cache"]["triggered"] is False
+
+
+def test_serving_yaml_v2_models_and_hf_safetensors_subdir_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Xác minh cấu hình v2 (trantrung2435/mini-gpt-vi) & tải cặp config.json + model.safetensors."""
+    import huggingface_hub
+
+    from serving.engine import _resolve_file_or_hf
+
+    cfg = ServingConfig.from_yaml(REPO_ROOT / "configs" / "serving.yaml")
+    by_id = {m.id: m for m in cfg.models}
+    assert by_id["mini-gpt-vi-pretrain-modern"].enabled is True
+    assert by_id["mini-gpt-vi-pretrain-modern"].hf_repo_id == "trantrung2435/mini-gpt-vi"
+    assert by_id["mini-gpt-vi-sft-modern"].enabled is True
+    assert by_id["mini-gpt-vi-sft-modern"].hf_repo_id == "trantrung2435/mini-gpt-vi"
+
+    snap_dir = tmp_path / "hf_snap" / "export_sft_modern_t512"
+    snap_dir.mkdir(parents=True)
+    (snap_dir / "config.json").write_text("{}", encoding="utf-8")
+    (snap_dir / "model.safetensors").write_bytes(b"st")
+
+    seen: list[tuple[str, str]] = []
+
+    def _fake_dl(*, repo_id: str, filename: str) -> str:
+        seen.append((repo_id, filename))
+        return str(tmp_path / "hf_snap" / filename)
+
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", _fake_dl)
+    resolved = _resolve_file_or_hf(
+        "non_existent_local_dir",
+        "trantrung2435/mini-gpt-vi",
+        "export_sft_modern_t512/model.safetensors",
+        label="v2 sft",
+    )
+    assert resolved == snap_dir
+    assert seen == [
+        ("trantrung2435/mini-gpt-vi", "export_sft_modern_t512/config.json"),
+        ("trantrung2435/mini-gpt-vi", "export_sft_modern_t512/model.safetensors"),
+    ]

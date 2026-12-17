@@ -45,7 +45,16 @@ models:
 
   - id: mini-gpt-vi-pretrain-modern
     mode: completion
-    enabled: false
+    enabled: true
     local_path: checkpoints/export_pretrain_modern_t512
-    hf_filename: ""
-    description: Mô hình Mini-GPT 20M v2 (RMSNorm + RoPE + SwiGLU, T=512, PPL 21.04). Đặt enabled=true khi chạy cục bộ có checkpoints/export_pretrain_modern_t512.
+    hf_repo_id: trantrung2435/mini-gpt-vi
+    hf_filename: export_pretrain_modern_t512/model.safetensors
+    description: Mô hình Mini-GPT 20M v2 Pre-train (RMSNorm + RoPE + SwiGLU, T=512, PPL 21.04).
+
+  - id: mini-gpt-vi-sft-modern
+    mode: chat
+    enabled: true
+    local_path: checkpoints/export_sft_modern_t512
+    hf_repo_id: trantrung2435/mini-gpt-vi
+    hf_filename: export_sft_modern_t512/model.safetensors
+    description: Mô hình Mini-GPT 20M v2 SFT hỏi-đáp tiếng Việt (T=512).

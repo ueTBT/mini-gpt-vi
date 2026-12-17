@@ -223,6 +223,7 @@ class ModelEntryConfig:
     mode: str = "chat"
     local_path: str = ""
     hf_filename: str = ""
+    hf_repo_id: str = ""
     description: str = ""
     enabled: bool = True
 
@@ -409,6 +410,11 @@ def _resolve_file_or_hf(
             raise ImportError(
                 "Cần cài 'huggingface_hub' để tải tài nguyên từ Hugging Face Hub."
             ) from exc
+        if hf_filename.endswith(".safetensors") and "/" in hf_filename:
+            prefix = hf_filename.rsplit("/", 1)[0]
+            hf_hub_download(repo_id=hf_repo_id, filename=f"{prefix}/config.json")
+            downloaded = hf_hub_download(repo_id=hf_repo_id, filename=hf_filename)
+            return Path(downloaded).parent
         downloaded = hf_hub_download(repo_id=hf_repo_id, filename=hf_filename)
         return Path(downloaded)
     raise FileNotFoundError(
@@ -708,7 +714,7 @@ class InferenceEngine:
                 continue
             ckpt_path = _resolve_file_or_hf(
                 entry.local_path,
-                resolved_cfg.hf_repo_id,
+                entry.hf_repo_id or resolved_cfg.hf_repo_id,
                 entry.hf_filename,
                 label=f"checkpoint cho '{entry.id}'",
             )
